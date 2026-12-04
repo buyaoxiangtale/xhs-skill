@@ -219,6 +219,104 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(result["image_count"], 1)
         self.assertFalse((self.root / "交付").exists())
 
+    def test_art_only_editorial_orders_the_final_images_and_waits_for_account(self):
+        (self.root / "读稿.md").write_text("孩子找人讲题，女仆扔了书。", "utf-8")
+        self.config["editorial_brief"] = "读稿.md"
+        self.config["images"] = [self.image_item(
+            art_text="", source={"locator": "第一章，求助", "visual": "看向作业本"},
+            art_box=[0, 310, 1080, 1050], matte="#151f31",
+            lettering=[{"text": "快办法。", "xy": [70, 70], "size": 85}])]
+        package, manifest = self.build()
+        record = manifest["images"][0]
+        self.assertEqual(record["printed_text"], ["快办法。"])
+        with Image.open(package / record["path"]) as image:
+            self.assertEqual(image.getpixel((0, 0)), (21, 31, 49))
+            self.assertNotEqual(image.getpixel((500, 700)), image.getpixel((0, 0)))
+            self.assertGreater(len(image.crop((60, 60, 400, 170)).getcolors(100000)), 1)
+        self.assertIn("账号", composer.verify_package(package, preflight=True)["issues"][0])
+        self.config["post"]["account"] = "作者测试"
+        final, new_manifest = self.build()
+        self.assertNotEqual(manifest["bundle_id"], new_manifest["bundle_id"])
+        self.assertEqual(composer.verify_package(final, preflight=True)["status"], "ready_for_user_review")
+        (final / record["path"]).write_bytes(b"changed")
+        with self.assertRaises(composer.ConfigError):
+            composer.verify_package(final, preflight=True)
+
+    def test_public_numbers_are_scoped_to_exact_copy_not_evidence_or_account_ids(self):
+        self.config["post"].update(account="user133", note="离推免线差 0.02 分。但好评率 0.02%。")
+        self.config["number_notes"] = [{"phrase": "离推免线差 0.02 分", "source": "第一章排名", "reason": "交代动机"}]
+        self.config["images"] = [self.image_item(art_text="晚上１１：４７\n守则第七条\n负三只兔子", source="内部 ID 2365",
+            lettering=[{"text": "第一百四十七遍", "xy": [64, 64], "size": 60}])]
+        package, manifest = self.build()
+        issues = "\n".join(composer.verify_package(package, preflight=True)["issues"])
+        self.assertIn("0.02%", issues)
+        self.assertIn("11:47", issues)
+        self.assertIn("百四十七", issues)
+        self.assertIn("「第七」", issues)
+        self.assertIn("「负三」", issues)
+        self.assertNotIn("2365", issues)
+        self.assertNotIn("user133", issues)
+        self.assertEqual(manifest["copy_review"]["retained"][0]["locations"], ["正文"])
+        self.assertEqual(manifest["post"]["note"], self.config["post"]["note"])
+
+    def test_embedded_words_and_templates_in_image_only_and_platform_signature(self):
+        self.config["post"].update(account="作者", platform="xiaoheihe", tags=["《作品名》"])
+        self.config["images"] = [self.image_item(art_text="纸上写着asset_2365号"), self.image_item()]
+        package, _ = self.build()
+        issues = "\n".join(composer.verify_package(package, preflight=True)["issues"])
+        for detail in ("图文由 if_line 制作", "模板", "制作编号", "第 2 张", "art_text"):
+            with self.subTest(detail=detail):
+                self.assertIn(detail, issues)
+
+    def test_unprinted_tag_not_checked_and_quote_survives_pagination(self):
+        self.config["chapter_tag"] = "asset_2365"
+        self.config["post"]["account"] = "作者"
+        self.config["text_overflow"] = "paginate"
+        self.config["number_notes"] = [{"phrase": "等了 30 分钟", "source": "第一章对白", "reason": "等待影响选择"}]
+        dialogue = "等了 30 分钟。" + "那我继续等他回来。" * 20
+        self.config["images"] = [self.scene(text=dialogue, show_tag=False, art_text="")]
+        package, manifest = self.build()
+        self.assertEqual(composer.verify_package(package, preflight=True)["issues"], [])
+        self.assertEqual("".join(row["printed_text"][-1] for row in manifest["images"]), dialogue)
+        self.config["images"][0]["show_tag"] = True
+        changed, _ = self.build()
+        self.assertTrue(any("2365" in issue for issue in composer.verify_package(changed, preflight=True)["issues"]))
+
+    def test_bad_lettering_does_not_deliver_a_clipped_image(self):
+        self.config["images"] = [self.image_item(lettering=[{"text": "不能裁", "size": 80, "xy": [999, 30]}])]
+        with self.assertRaisesRegex(composer.ConfigError, "超出画布"):
+            composer.compose(self.write())
+        self.assertFalse((self.root / "交付").exists())
+
+    def test_number_with_source_can_cross_a_quote_page_turn(self):
+        self.config["post"]["account"] = "作者"
+        self.config["text_overflow"] = "paginate"
+        self.config["number_notes"] = [{"phrase": "差 0.02 分", "source": "排名", "reason": "她决定申请"}]
+        text = "她看着我。\n迟疑了一会儿。\n这次就差 0.02 分。"
+        self.config["images"] = [self.scene(text=text, art_text="")]
+        package, manifest = self.build()
+        self.assertEqual(composer.verify_package(package, preflight=True)["issues"], [])
+        # Force the exact phrase across the compositor's automatic line boundary.
+        from PIL import ImageFont
+        face = ImageFont.truetype(composer.find_font(self.root, None), composer.STYLE["text_size"])
+        prefix = "她看着我。\n迟疑了一会儿。\n"
+        for n in range(80):
+            text = prefix + "等" * n + "差 0.02 分。"
+            rows = composer.wrap_lines(text, face, composer.W - 108)
+            if len(rows) > 3 and "差" in rows[2][0] and "分" in rows[3][0]:
+                break
+        else:
+            self.fail("测试字体未能构造跨页分差")
+        self.config["images"] = [self.scene(text=text, art_text="")]
+        package, manifest = self.build()
+        self.assertEqual(len(manifest["images"]), 2)
+        self.assertEqual(composer.verify_package(package, preflight=True)["issues"], [])
+
+    def test_plain_number_cannot_authorize_unrelated_copy(self):
+        self.config["number_notes"] = [{"phrase": "147", "source": "第一章", "reason": "原作有"}]
+        with self.assertRaisesRegex(ValueError, "上下文"):
+            composer.compose(self.write())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -15,6 +15,7 @@ import unicodedata
 from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from copy_review import number_notes, review_copy
 
 W, H = 1080, 1440
 RESAMPLE = Image.Resampling.LANCZOS
@@ -105,7 +106,8 @@ def read_config(path):
     path = Path(path).resolve()
     config = json.loads(path.read_text(encoding="utf-8-sig"))
     fields(config, {"version", "work_title", "chapter_tag", "font", "output_dir",
-                    "background", "portraits", "style", "text_overflow", "post", "images"}, "配置")
+                    "background", "portraits", "style", "text_overflow", "post", "images",
+                    "editorial_brief", "number_notes"}, "配置")
     if type(config.get("version")) is not int or config["version"] != 1:
         raise ConfigError("version 必须为 1")
     text_value(config.get("work_title"), "work_title")
@@ -149,6 +151,9 @@ def read_post(config, base, warnings):
         post["note"] = local_path(base, post.pop("note_file"), "post.note_file").read_text(encoding="utf-8-sig")
     title = text_value(post.get("title"), "post.title")
     note = text_value(post.get("note"), "post.note", multiline=True)
+    if "editorial_brief" in config and any(marker in title + "\n" + note for marker in (
+            "填写本次标题", "填写发布正文全文", "【开头钩子", "【中间两三段", "【结尾互动提问")):
+        raise ConfigError("作品介绍仍含文案模板，请填写定稿")
     title_limit = 20 if platform == "xiaohongshu" else 30
     if len(title) > title_limit or (platform == "xiaohongshu" and len(note) > 1000):
         raise ConfigError(f"文案超过本地检查上限：标题 {len(title)}/{title_limit}，正文 {len(note)}"
@@ -179,7 +184,7 @@ def flatten(image, matte):
     return Image.alpha_composite(background, image).convert("RGB")
 
 
-def fit_image(path, mode="cover", matte=None):
+def fit_image(path, mode="cover", matte=None, centering=(0.5, 0.5), size=(W, H)):
     rgba = open_rgba(path)
     if matte is None:
         # Use an opaque card's corner colour; transparent cutouts get a light matte.
@@ -189,11 +194,11 @@ def fit_image(path, mode="cover", matte=None):
                  if all(p[3] == 255 for p in corners) else (246, 243, 239, 255))
     rgb = flatten(rgba, matte)
     if mode == "cover":
-        return ImageOps.fit(rgb, (W, H), method=RESAMPLE)
-    foreground = ImageOps.contain(rgb, (W, H), method=RESAMPLE)
-    background = (ImageOps.fit(rgb, (W, H), method=RESAMPLE).filter(ImageFilter.GaussianBlur(28))
-                  if mode == "blur" else Image.new("RGB", (W, H), matte[:3]))
-    background.paste(foreground, ((W - foreground.width) // 2, (H - foreground.height) // 2))
+        return ImageOps.fit(rgb, size, method=RESAMPLE, centering=centering)
+    foreground = ImageOps.contain(rgb, size, method=RESAMPLE)
+    background = (ImageOps.fit(rgb, size, method=RESAMPLE).filter(ImageFilter.GaussianBlur(28))
+                  if mode == "blur" else Image.new("RGB", size, matte[:3]))
+    background.paste(foreground, ((size[0] - foreground.width) // 2, (size[1] - foreground.height) // 2))
     return background
 
 
@@ -265,7 +270,10 @@ def scene_frames(item, config, base, style, font_path, input_index, warnings):
         dy = number(sprite.get("y_offset", 0), "sprite.y_offset", -H * 2, H * 2)
         canvas.alpha_composite(portrait, (x, H - height + dy))
         inputs.append(str(path))
-    tag = " ".join(filter(None, [config["work_title"], config.get("chapter_tag", "")]))
+    show_tag = item.get("show_tag", True)
+    if not isinstance(show_tag, bool):
+        raise ConfigError("scene.show_tag 须为布尔值")
+    tag = " ".join(filter(None, [config["work_title"], config.get("chapter_tag", "")])) if show_tag else ""
     if tag_font.getlength(tag) > W - 70:
         raise ConfigError("作品/章节角标过长；请缩短 chapter_tag 或减小 style.tag_size")
     if speaker != "旁白" and name_font.getlength(speaker) > W - 150:
@@ -291,43 +299,109 @@ def scene_frames(item, config, base, style, font_path, input_index, warnings):
         for offset, (line, _, _) in enumerate(group):
             draw.text((60, box_y + 48 + line_height * offset), line, font=font, fill=(244, 246, 250, 255))
         draw.polygon(((W - 104, H - 60), (W - 70, H - 60), (W - 87, H - 40)), fill=(255, 255, 255, 215))
-        draw.rounded_rectangle((18, 16, 52 + math.ceil(tag_font.getlength(tag)), style["tag_size"] + 37),
-                               radius=11, fill=(10, 14, 24, 132))
-        draw.text((35, 24), tag, font=tag_font, fill=(255, 255, 255, 222))
+        if tag:
+            draw.rounded_rectangle((18, 16, 52 + math.ceil(tag_font.getlength(tag)), style["tag_size"] + 37),
+                                   radius=11, fill=(10, 14, 24, 132))
+            draw.text((35, 24), tag, font=tag_font, fill=(255, 255, 255, 222))
+        page_text = text[group[0][1]:group[-1][2]]
         frames.append((Image.alpha_composite(image, overlay).convert("RGB"), {
             "kind": "composite", "input_index": input_index, "speaker": speaker,
-            "text": text[group[0][1]:group[-1][2]], "source_text": text,
+            "text": page_text, "source_text": text,
+            "printed_text": list(filter(None, [tag, speaker if speaker != "旁白" else "", page_text])),
+            "art_text": item.get("art_text"),
             "page": page, "pages": len(page_groups), "inputs": inputs,
             "source": item.get("source", {}),
         }))
     return frames
 
 
+def image_frame(item, base, font_path, index):
+    label = f"images[{index}] image"
+    fields(item, {"kind", "path", "fit", "matte", "source", "centering", "art_box", "shade", "lettering", "art_text"}, label)
+    path = local_path(base, item.get("path"), label + ".path")
+    mode = item.get("fit", "blur")
+    if mode not in {"cover", "blur", "solid"}:
+        raise ConfigError("image.fit 仅支持 cover / blur / solid")
+    centering = item.get("centering", [0.5, 0.5])
+    if not isinstance(centering, list) or len(centering) != 2 or ("centering" in item and mode != "cover"):
+        raise ConfigError("centering 用于 cover 裁切，请填横向、纵向两个比例")
+    center = tuple(number(axis, "centering", 0, 1, integer=False) for axis in centering)
+    matte = color(item["matte"], "image.matte") if "matte" in item else None
+    box = item.get("art_box", [0, 0, W, H])
+    if not isinstance(box, list) or len(box) != 4:
+        raise ConfigError("art_box 请填画布内的左、上、右、下边界")
+    left, top, right, bottom = [number(v, "art_box", 0, limit) for v, limit in zip(box, (W, H, W, H))]
+    if right <= left or bottom <= top:
+        raise ConfigError("art_box 的宽和高均须大于零")
+    artwork = fit_image(path, mode, matte, center, (right - left, bottom - top))
+    if artwork.size == (W, H):
+        canvas = artwork
+    else:
+        canvas = Image.new("RGB", (W, H), matte[:3] if matte else "#f7f2e8")
+        canvas.paste(artwork, (left, top))
+    shade = item.get("shade", "none")
+    if shade not in {"none", "top", "bottom"}:
+        raise ConfigError("image.shade 仅支持 none / top / bottom")
+    if shade != "none":
+        mask = Image.new("L", (1, H))
+        mask.putdata([round(202 * max(0, 1 - y / (H * .52)) ** 1.25) for y in range(H)])
+        if shade == "bottom":
+            mask = ImageOps.flip(mask)
+        canvas.paste((12, 18, 31), (0, 0, W, H), mask.resize((W, H)))
+    blocks = item.get("lettering", [])
+    if not isinstance(blocks, list):
+        raise ConfigError(label + ".lettering 须为有序文字块数组")
+    draw = ImageDraw.Draw(canvas)
+    printed, inputs = [], [str(path)]
+    for idx, block in enumerate(blocks, 1):
+        where = f"{label}.lettering[{idx}]"
+        fields(block, {"text", "xy", "size", "color", "font", "leading"}, where)
+        words = text_value(block.get("text"), where + ".text", multiline=True)
+        xy = block.get("xy")
+        if not isinstance(xy, list) or len(xy) != 2:
+            raise ConfigError(where + ".xy 须填写左上角的 x、y")
+        x = number(xy[0], where + ".x", 0, W - 1)
+        y = number(xy[1], where + ".y", 0, H - 1)
+        size = number(block.get("size"), where + ".size", 12, H)
+        leading = number(block.get("leading", round(size * 1.24)), where + ".leading", 1, H)
+        face_path = find_font(base, block["font"]) if "font" in block else font_path
+        face = ImageFont.truetype(face_path, size)
+        ink = color(block.get("color", "#fff9ed"), where + ".color")
+        if ink[3] != 255:
+            raise ConfigError(where + ".color 请用不透明字色")
+        for offset, line in enumerate(words.split("\n")):
+            if not line:
+                continue
+            pos = (x, y + offset * leading)
+            left, top, right, bottom = draw.textbbox(pos, line, font=face, anchor="lt")
+            if left < 0 or top < 0 or right > W or bottom > H:
+                raise ConfigError(f"{where} 的「{line}」超出画布，请调整断行、字号或位置")
+            draw.text(pos, line, font=face, fill=ink[:3], anchor="lt")
+        printed.append(words)
+        if face_path not in inputs:
+            inputs.append(face_path)
+    return canvas, {"kind": "image", "input_index": index, "fit": mode, "inputs": inputs,
+                    "source": item.get("source", {}), "printed_text": printed, "art_text": item.get("art_text")}
+
+
 def render_all(config, base, style, font_path, warnings):
     frames = []
     for index, item in enumerate(config["images"], 1):
-        fields(item, {"kind", "path", "fit", "matte", "background", "background_mode",
-                      "speaker", "text", "sprites", "source"}, f"images[{index}]")
+        if not isinstance(item, dict):
+            raise ConfigError(f"images[{index}] 须为对象")
         kind = item.get("kind")
+        if "art_text" in item:
+            text_value(item["art_text"], "art_text", empty=True, multiline=True)
         if "source" in item and not isinstance(item["source"], (dict, str)):
             raise ConfigError(f"images[{index}].source 必须是对象或字符串")
         if not item.get("source"):
             warnings.append(f"第 {index} 项未填写 source；请人工核对素材/台词出处。")
         if kind == "scene":
-            fields(item, {"kind", "background", "background_mode", "speaker", "text", "sprites", "source"},
+            fields(item, {"kind", "background", "background_mode", "speaker", "text", "sprites", "source", "art_text", "show_tag"},
                    f"images[{index}] scene")
             frames.extend(scene_frames(item, config, base, style, font_path, index, warnings))
         elif kind == "image":
-            fields(item, {"kind", "path", "fit", "matte", "source"}, f"images[{index}] image")
-            path = local_path(base, item.get("path"), f"images[{index}].path")
-            mode = item.get("fit", "blur")
-            if mode not in {"cover", "blur", "solid"}:
-                raise ConfigError("image.fit 仅支持 cover / blur / solid")
-            matte = color(item["matte"], "image.matte") if "matte" in item else None
-            frames.append((fit_image(path, mode, matte), {
-                "kind": "image", "input_index": index, "fit": mode,
-                "inputs": [str(path)], "source": item.get("source", {}),
-            }))
+            frames.append(image_frame(item, base, font_path, index))
         else:
             raise ConfigError(f"images[{index}].kind 仅支持 scene / image")
     return frames
@@ -339,38 +413,42 @@ def encoded_image(image, format):
     return buffer.getvalue()
 
 
-def preview_image(frames, font_path):
-    columns = min(3, len(frames))
+def preview_image(frames):
+    columns = min(3, math.ceil(math.sqrt(len(frames))))
     rows = math.ceil(len(frames) / columns)
-    sheet = Image.new("RGB", (columns * 324 + 24, rows * 454 + 24), "#f0ede8")
-    draw = ImageDraw.Draw(sheet)
-    font = ImageFont.truetype(font_path, 19)
-    for index, (image, meta) in enumerate(frames):
-        x, y = 24 + (index % columns) * 324, 24 + (index // columns) * 454
+    gap = 12
+    sheet = Image.new("RGB", (columns * (300 + gap) + gap, rows * (400 + gap) + gap), "#f5f2ec")
+    for index, (image, _) in enumerate(frames):
+        x = gap + (index % columns) * (300 + gap)
+        y = gap + (index // columns) * (400 + gap)
         sheet.paste(image.resize((300, 400), RESAMPLE), (x, y))
-        label = f"{index + 1:02d} · " + ("合成画面" if meta["kind"] == "composite" else "素材整理")
-        if meta.get("pages", 1) > 1:
-            label += f" {meta['page']}/{meta['pages']}"
-        draw.text((x, y + 411), label, font=font, fill="#323742")
     return sheet
 
 
-def review_markdown(post, records, warnings, bundle_id):
+def review_markdown(post, records, warnings, review):
     fence = "`" * max(3, max((len(part) for part in re.findall(r"`+", post["note"])), default=0) + 1)
-    lines = ["# 发布前审核包", "", "人话摘要：请按下列顺序核对图片与完整文案。当前包仅供审核，尚未发布，需用户明确同意后才能交给发布工具。", "",
-             f"包编号：`{bundle_id}`", "", f"平台：{post['platform']}", "",
-             f"账号：{post.get('account', '未指定；发布前核对实际账号')}", "",
-             "![300px 顺序预览](preview.jpg)", "", "## 图片顺序", ""]
+    platform = {"xiaohongshu": "小红书", "xiaoheihe": "小黑盒"}[post["platform"]]
+    lines = ["# 发布审核单", "", "**人话摘要**　先看封面和连续内页，再核对下面的完整文案。选定账号并明确同意这一版后，才可以发布。", "",
+             f"发布到{platform} · {post.get('account', '账号待指定')}", "",
+             "![按阅读顺序排列的图文](preview.jpg)", "", "## 依次查看原图", ""]
     for item in records:
-        label = "合成画面（非实机截图）" if item["kind"] == "composite" else "素材整理"
-        lines.append(f"{item['order']}. [{item['path']}]({item['path']}) · {label}")
+        label = "封面" if item["order"] == 1 else f"第 {item['order']} 张"
+        lines.append(f"- [{label}]({item['path']})")
     lines += ["", "## 标题", "", post["title"], "", "## 正文全文", "", fence + "text", post["note"], fence,
-              "", "## 话题", "", json.dumps(post["tags"], ensure_ascii=False), "", "## 核对事项", ""]
+              "", "## 话题", "", "  ".join("#" + tag.lstrip("#") for tag in post["tags"]) or "无"]
+    if review["issues"]:
+        lines += ["", "## 交给发布工具前须处理", ""]
+        lines += [f"- {issue}" for issue in review["issues"]]
+    if review["retained"]:
+        lines += ["", "## 成品中保留的数字", ""]
+        for row in review["retained"]:
+            lines.append(f"- 「{row['phrase']}」出现在{'、'.join(row['locations'])}。{row['source']}。{row['reason']}")
+    lines += ["", "## 看成图时核对", "",
+              "- 用手机大小连读。能否从画面说出谁在求什么、谁做了什么、另一人怎样反应？",
+              "- 打开原图看脸、手、道具与文字。逐张看招牌、钟表、纸张和生成纹理里的字形与数字。"]
     lines += [f"- {message}" for message in warnings]
-    lines += ["- 以 300px 缩略图检查人物是否突出，再打开原图检查脸、名牌、对白和裁切。",
-              "- 按 manifest.json 的 images 顺序上传；分页会增加图片数量，请确认最终清单。",
-              "- 标题、正文、话题、账号或图片有变动，须重新生成审核包并重新审核。",
-              "- 用户未回复、回复含糊或要求修改时，停在审核阶段。", ""]
+    lines += ["- 发布前先运行 --preflight 核对这份包，再按 manifest.json 的 images 顺序交接。",
+              "- 改图、顺序、文案、平台或账号后，重新生成并交给用户审核。", ""]
     return "\n".join(lines).encode("utf-8")
 
 
@@ -380,6 +458,10 @@ def compose(config_path, *, output=None, validate_only=False):
     base = config_path.parent
     font_path = find_font(base, config.get("font"))
     post = read_post(config, base, warnings)
+    notes = number_notes(config.get("number_notes", []))
+    if "editorial_brief" in config:
+        from vn_editorial import read_editorial
+        read_editorial(config, base)
     frames = render_all(config, base, style, font_path, warnings)
     warnings = list(dict.fromkeys(warnings))
     artifacts, records = {}, []
@@ -388,13 +470,14 @@ def compose(config_path, *, output=None, validate_only=False):
         data = encoded_image(image, "PNG")
         artifacts[name] = data
         records.append({"order": index, "path": name, "sha256": sha256(data), **meta})
-    payload = {"schema_version": 1, "canvas": [W, H], "post": post, "images": records}
+    review = review_copy(post, records, notes)
+    payload = {"schema_version": 2, "canvas": [W, H], "post": post, "images": records, "copy_review": review}
     bundle_id = object_id(payload)
     if validate_only:
-        return {"image_count": len(records), "warnings": warnings, "bundle_id": bundle_id}
+        return {"image_count": len(records), "warnings": warnings, "copy_review": review, "bundle_id": bundle_id}
     artifacts["post.json"] = json_bytes(post)
-    artifacts["preview.jpg"] = encoded_image(preview_image(frames, font_path), "JPEG")
-    artifacts["发布审核单.md"] = review_markdown(post, records, warnings, bundle_id)
+    artifacts["preview.jpg"] = encoded_image(preview_image(frames), "JPEG")
+    artifacts["发布审核单.md"] = review_markdown(post, records, warnings, review)
     manifest = {**payload, "bundle_id": bundle_id, "status": "awaiting_user_review",
                 "warnings": warnings, "files": {name: sha256(data) for name, data in artifacts.items()}}
     # Finish all validation/rendering before creating an output directory.
@@ -416,15 +499,26 @@ def compose(config_path, *, output=None, validate_only=False):
     # Manifest is the completion marker, written last.
     (destination / "manifest.json").write_bytes(json_bytes(manifest))
     return {"package": str(destination), "image_count": len(records),
-            "warnings": warnings, "bundle_id": bundle_id}
+            "warnings": warnings, "copy_review": review, "bundle_id": bundle_id}
 
 
-def verify_package(directory):
+def verify_package(directory, *, preflight=False):
     root = Path(directory).resolve()
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     payload = {key: manifest[key] for key in ("schema_version", "canvas", "post", "images")}
+    if payload["schema_version"] == 2:
+        payload["copy_review"] = manifest["copy_review"]
+    elif payload["schema_version"] != 1:
+        raise ConfigError("未知审核包版本")
     if object_id(payload) != manifest["bundle_id"]:
         raise ConfigError("manifest 内容与包编号不一致")
+    images = manifest["images"]
+    expected_paths = [f"images/{i:02d}.png" for i in range(1, len(images) + 1)]
+    orders = [row["order"] for row in images]
+    if not images or orders != list(range(1, len(images) + 1)) or [row["path"] for row in images] != expected_paths:
+        raise ConfigError("审核包图片顺序或清单不完整")
+    if set(manifest["files"]) != {"post.json", "preview.jpg", "发布审核单.md", *expected_paths}:
+        raise ConfigError("审核包缺少应有文件或清单混入其他文件")
     for name, expected in manifest["files"].items():
         path = (root / name).resolve()
         if not path.is_relative_to(root) or not path.is_file() or sha256(path.read_bytes()) != expected:
@@ -437,8 +531,17 @@ def verify_package(directory):
     for item in manifest["images"]:
         if manifest["files"].get(item["path"]) != item["sha256"]:
             raise ConfigError(f"图片校验信息不一致：{item['path']}")
-    return {"package": str(root), "image_count": len(manifest["images"]),
-            "status": "files_verified_user_approval_still_required"}
+    result = {"package": str(root), "image_count": len(images),
+              "status": "files_verified_user_approval_still_required"}
+    if preflight:
+        if "copy_review" in payload:
+            saved = manifest["copy_review"]["retained"]
+            notes = number_notes([{key: row[key] for key in ("phrase", "source", "reason")} for row in saved])
+            issues = review_copy(manifest["post"], images, notes)["issues"]
+        else:
+            issues = ["这份旧包只记录了文件校验。用原配置重建后核对上屏文字和目标账号。"]
+        result.update(issues=issues, status="needs_revision" if issues else "ready_for_user_review")
+    return result
 
 
 def main(argv=None):
@@ -446,19 +549,22 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--config", type=Path, help="UTF-8 post.json；素材相对配置文件解析")
     group.add_argument("--verify", type=Path, help="核对已生成包的内容和顺序，不代表用户批准")
+    group.add_argument("--preflight", type=Path, help="核对文件、账号及观众可见文案，仍须用户审核")
     parser.add_argument("--output", type=Path, help="覆盖 output_dir；相对当前工作目录解析")
     parser.add_argument("--validate-only", action="store_true", help="实际渲染校验，但不写产物")
     args = parser.parse_args(argv)
-    if args.verify and (args.output or args.validate_only):
-        parser.error("--verify 不与 --output / --validate-only 同用")
+    if (args.verify or args.preflight) and (args.output or args.validate_only):
+        parser.error("检查审核包时不能指定 --output / --validate-only")
     try:
-        result = (verify_package(args.verify) if args.verify else
-                  compose(args.config, output=args.output, validate_only=args.validate_only))
+        if args.config:
+            result = compose(args.config, output=args.output, validate_only=args.validate_only)
+        else:
+            result = verify_package(args.verify or args.preflight, preflight=bool(args.preflight))
     except (ConfigError, OSError, ValueError, KeyError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return 1 if result.get("status") == "needs_revision" else 0
 
 
 if __name__ == "__main__":

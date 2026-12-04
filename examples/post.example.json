@@ -1,8 +1,10 @@
 {
   "version": 1,
   "work_title": "《作品名》",
+  "editorial_brief": "作品理解稿.md",
   "chapter_tag": "第一章 · 情景名",
   "output_dir": "out",
+  "number_notes": [],
   "text_overflow": "error",
   "background": "assets/background.png",
   "portraits": {
@@ -23,11 +25,15 @@
     {
       "kind": "image",
       "path": "assets/cover.png",
-      "fit": "blur",
-      "source": "填写封面素材出处"
+      "fit": "cover",
+      "lettering": [
+        {"text": "填写本次标题", "xy": [72, 96], "size": 78, "color": "#fff8ed"}
+      ],
+      "source": {"locator": "填写对应的原作场景", "visual": "填写封面中的动作与素材出处"}
     },
     {
       "kind": "scene",
+      "show_tag": false,
       "speaker": "角色名",
       "text": "替换为已经核对过的真实剧本原句。",
       "sprites": [
@@ -36,6 +42,9 @@
         }
       ],
       "source": {
+        "role": "quote",
+        "locator": "填写本版路线、章节与段落",
+        "visual": "填写此刻要看见的动作或反应",
         "scene_id": "填写实际情景ID",
         "paragraph_id": "填写实际段落ID"
       }
@@ -45,6 +54,7 @@
       "path": "assets/portrait.png",
       "fit": "solid",
       "matte": "#f6f3ef",
+      "art_text": "【待填写卡面可辨文字】",
       "source": "填写角色立绘素材ID"
     }
   ]

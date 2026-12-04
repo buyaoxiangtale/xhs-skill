@@ -18,12 +18,15 @@ Linux/macOS 将以上解释器路径替换为 `.venv/bin/python`。
 
 ## 生成素材
 
+做内容介绍时，先按[阅读与选戏](references/story-editing.md)写《作品理解稿.md》，再按[图文编排](references/carousel.md)决定翻页、画幅与上屏字。整组使用插画也可附理解稿。只整理既定图片时，可省略 editorial_brief。底图文字、排版文字和数字出处汇入审核包。
+
 复制 [examples/post.example.json](examples/post.example.json) 到 `work/作品名/post.json`，替换示例素材路径、真实台词、出处和文案。相对路径按配置所在目录解析。
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/compose_screens.py --config "work/作品名/post.json"
 .\.venv\Scripts\python.exe scripts/compose_screens.py --config "work/作品名/post.json" --validate-only
 .\.venv\Scripts\python.exe scripts/compose_screens.py --verify "work/作品名/out/pack-实际包编号"
+.\.venv\Scripts\python.exe scripts/compose_screens.py --preflight "work/作品名/out/pack-实际包编号"
 ```
 
 每次生成独立目录；`manifest.json` 为完整包标记。个人素材、文案、产物及账号凭据不应提交到仓库，`work/` 和 `out/` 已忽略。
