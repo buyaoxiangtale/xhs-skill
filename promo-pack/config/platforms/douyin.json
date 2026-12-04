@@ -1,0 +1,19 @@
+{
+  "_note": "以下字数为「建议值」，平台规则会变，按需自行调整。",
+  "id": "douyin",
+  "label": "抖音",
+  "title_max": 30,
+  "body_max": 1000,
+  "video_profile": "vertical_916",
+  "images_min": 0,
+  "images_max": 35,
+  "image_profile": "vertical_916",
+  "tag_style": "inline_hash",
+  "tag_separator": " ",
+  "attribution_required": false,
+  "extra_rules": [
+    "前 30 字（第一行）决定完播，必须是钩子",
+    "视频优先：文案是视频的旁白补充，不是重复",
+    "话题 3-5 个，放在文案末尾"
+  ]
+}

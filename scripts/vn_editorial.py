@@ -27,16 +27,16 @@ def read_editorial(config, base, *, require_scenes=False):
     for i, item in enumerate(config["images"]):
         if not isinstance(item, dict):
             raise ValueError(f"第 {i + 1} 张须为对象")
-        if item.get("kind") == "image":
-            if not has_scenes or any(key in item for key in ("lettering", "art_box", "centering", "shade")):
+        if item.get("kind") in {"image", "card"}:
+            if item.get("kind") == "card" or not has_scenes or any(key in item for key in ("lettering", "art_box", "centering", "shade", "layout", "context_hook")):
                 ref = item.get("source")
                 if not isinstance(ref, dict):
-                    raise ValueError(f"第 {i + 1} 张插画叙事镜头须在 source 填写 locator 和 visual")
+                    raise ValueError(f"第 {i + 1} 张叙事镜头须在 source 填写 locator 和 visual")
                 required(ref, "locator", f"第 {i + 1} 张")
                 required(ref, "visual", f"第 {i + 1} 张")
             continue
         if item.get("kind") != "scene":
-            raise ValueError(f"第 {i + 1} 张的 kind 应为 image 或 scene")
+            raise ValueError(f"第 {i + 1} 张的 kind 应为 image、scene 或 card")
         ref = item.get("source")
         where = f"第 {i + 1} 张"
         if not isinstance(ref, dict) or ref.get("role") not in {"commentary", "quote"}:
@@ -88,6 +88,7 @@ def video_pack(config_path, *, images_only=False):
             raise ValueError(f"镜头 {i+1} 缺少画面")
         images.append({"bg": str(document(base, bg)) if bg else "", "sprites": sprites,
                        "caption": item["text"], "speaker": item.get("speaker", "旁白"),
+                       "context_hook": item.get("context_hook", ""),
                        "source": ref, "climax": ref.get("climax") is True,
                        "seconds": ref.get("seconds") or max(2.5, len(item["text"]) / 5 + 0.6)})
         if ref.get("audio"):
@@ -118,5 +119,5 @@ def video_pack(config_path, *, images_only=False):
             "cover_layout": first if cover else None,
             "cover_font": config.get("font"),
             "story_digest": digest.hexdigest(), "platforms": [platform], "profiles": ["xhs_34"],
-            "style": "otome", "brand": {"display": "if_line"},
+            "style": "otome", "theme": config.get("theme", "noir_cinema"), "brand": {"display": "if_line"},
             "tagline": "", "question": ""}

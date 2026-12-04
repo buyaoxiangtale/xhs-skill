@@ -1,0 +1,40 @@
+{
+  "_comment": "全局默认值。可用 --config 指定项目级覆盖文件。",
+  "style": "otome",
+  "template": "auto",
+  "profiles": ["xhs_34", "vertical_916"],
+  "platforms": ["xhs"],
+  "font_candidates": [
+    "C:/Windows/Fonts/HarmonyOS_Sans_SC_Medium.ttf",
+    "C:/Windows/Fonts/HarmonyOS_Sans_SC_Regular.ttf",
+    "C:/Windows/Fonts/NotoSansSC-VF.ttf",
+    "C:/Windows/Fonts/NotoSerifSC-VF.ttf",
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/msyhbd.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/source-han-sans/SourceHanSansSC-Regular.otf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+  ],
+  "video": {
+    "fps": 30,
+    "crf": 20,
+    "audio_rate": 48000,
+    "max_seconds": 60,
+    "target_seconds": 24,
+    "tail_pad": 0.35,
+    "bgm": true,
+    "bgm_volume": 0.45
+  },
+  "llm": {
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-flash",
+    "fallback_model": "deepseek-v4-pro",
+    "max_tokens": 3000,
+    "temperature": 0.8,
+    "api_key_env": "OPENAI_API_KEY",
+    "base_url_env": "OPENAI_BASE_URL"
+  }
+}

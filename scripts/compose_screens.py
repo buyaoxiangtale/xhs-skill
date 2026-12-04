@@ -87,6 +87,9 @@ def find_font(base, specified):
         candidates = [local_path(base, specified, "font")]
     else:
         candidates = [Path(p) for p in (
+            "C:/Windows/Fonts/HarmonyOS_Sans_SC_Medium.ttf",
+            "C:/Windows/Fonts/HarmonyOS_Sans_SC_Regular.ttf",
+            "C:/Windows/Fonts/NotoSansSC-VF.ttf",
             "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf",
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
@@ -107,13 +110,21 @@ def read_config(path):
     config = json.loads(path.read_text(encoding="utf-8-sig"))
     fields(config, {"version", "work_title", "chapter_tag", "font", "output_dir",
                     "background", "portraits", "style", "text_overflow", "post", "images",
-                    "editorial_brief", "number_notes"}, "配置")
+                    "editorial_brief", "number_notes", "renderer", "theme"}, "配置")
     if type(config.get("version")) is not int or config["version"] != 1:
         raise ConfigError("version 必须为 1")
     text_value(config.get("work_title"), "work_title")
     text_value(config.get("chapter_tag", ""), "chapter_tag", empty=True)
     if config.get("text_overflow", "error") not in {"error", "paginate"}:
         raise ConfigError("text_overflow 仅支持 error / paginate")
+    if "renderer" in config and config["renderer"] not in {"pillow", "html", "auto"}:
+        raise ConfigError("renderer 仅支持 pillow / html / auto")
+    if "theme" in config:
+        from themes import resolve_theme
+        try:
+            resolve_theme(config["theme"], base=path.parent, custom_font=config.get("font"))
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
     images = config.get("images")
     if not isinstance(images, list) or not images:
         raise ConfigError("images 必须是按发布顺序排列的非空数组")
@@ -384,7 +395,101 @@ def image_frame(item, base, font_path, index):
                     "source": item.get("source", {}), "printed_text": printed, "art_text": item.get("art_text")}
 
 
+SCENE_ALLOWED_FIELDS = {
+    "kind", "background", "background_mode", "speaker", "text", "sprites",
+    "source", "art_text", "show_tag", "layout", "context_hook", "kicker",
+    "theme", "grain", "grade", "bg_blur",
+}
+IMAGE_ALLOWED_FIELDS = {
+    "kind", "path", "fit", "matte", "source", "centering", "art_box", "shade",
+    "lettering", "art_text", "layout", "title", "subtitle", "kicker",
+    "context_hook", "frame", "title_position", "theme", "grain", "grade",
+}
+CARD_ALLOWED_FIELDS = {
+    "kind", "layout", "theme", "background", "path", "fit", "matte", "centering",
+    "sprites", "panels", "title", "subtitle", "kicker", "context_hook",
+    "speaker", "text", "tags", "summary", "prompt", "choices", "footer",
+    "frame", "title_position", "grain", "grade", "shade", "source", "art_text", "show_tag",
+}
+
+
+def _wants_html(config):
+    if config.get("renderer") == "html":
+        return True
+    if config.get("renderer") == "pillow":
+        return False
+    if "theme" in config:
+        return True
+    html_item_keys = {"layout", "context_hook", "kicker", "frame", "title_position", "grain", "grade", "bg_blur"}
+    for item in config.get("images", []):
+        if isinstance(item, dict) and (item.get("kind") == "card" or any(k in item for k in html_item_keys)):
+            return True
+    return False
+
+
+def _validate_html_item_fields(item, index):
+    kind = item.get("kind")
+    if kind == "scene":
+        fields(item, SCENE_ALLOWED_FIELDS, f"images[{index}] scene")
+        for sp in item.get("sprites", []):
+            fields(sp, {"name", "x", "y_offset", "height", "speaking"}, "sprite")
+    elif kind == "image":
+        fields(item, IMAGE_ALLOWED_FIELDS, f"images[{index}] image")
+    elif kind == "card":
+        fields(item, CARD_ALLOWED_FIELDS, f"images[{index}] card")
+        for sp in item.get("sprites", []):
+            fields(sp, {"name", "x", "y_offset", "height", "speaking"}, "sprite")
+    else:
+        raise ConfigError(f"images[{index}].kind 仅支持 scene / image / card")
+
+
 def render_all(config, base, style, font_path, warnings):
+    renderer_pref = config.get("renderer")
+    use_html = _wants_html(config)
+    if renderer_pref == "auto":
+        from html_renderer import playwright_available
+        has_cards = any(isinstance(it, dict) and it.get("kind") == "card" for it in config["images"])
+        if has_cards and not playwright_available():
+            raise ConfigError("配置含 kind=card，但当前环境未安装或无法启动 Playwright Chromium")
+        use_html = playwright_available() and (use_html or True)
+    elif use_html:
+        from html_renderer import playwright_available
+        if not playwright_available():
+            raise ConfigError("HTML/CSS 渲染模式需要 Playwright Chromium，请检查本地 Playwright 环境")
+
+    if use_html:
+        from html_renderer import HtmlRenderer, build_item_specs
+        frames = []
+        sprite_counter = 1
+        with HtmlRenderer() as renderer:
+            for index, item in enumerate(config["images"], 1):
+                if not isinstance(item, dict):
+                    raise ConfigError(f"images[{index}] 须为对象")
+                if "art_text" in item:
+                    text_value(item["art_text"], "art_text", empty=True, multiline=True)
+                if "source" in item and not isinstance(item["source"], (dict, str)):
+                    raise ConfigError(f"images[{index}].source 必须是对象或字符串")
+                if not item.get("source"):
+                    warnings.append(f"第 {index} 项未填写 source；请人工核对素材/台词出处。")
+                _validate_html_item_fields(item, index)
+                try:
+                    specs, sprite_counter = build_item_specs(
+                        item,
+                        config=config,
+                        base=base,
+                        style=style,
+                        font_path=font_path,
+                        input_index=index,
+                        temp_dir=renderer.temp_dir,
+                        sprite_counter_start=sprite_counter,
+                        warnings=warnings,
+                    )
+                except (ValueError, FileNotFoundError, OSError) as exc:
+                    raise ConfigError(str(exc)) from exc
+                for html_doc, meta in specs:
+                    frames.append((renderer.render_html(html_doc), meta))
+        return frames
+
     frames = []
     for index, item in enumerate(config["images"], 1):
         if not isinstance(item, dict):
@@ -402,8 +507,10 @@ def render_all(config, base, style, font_path, warnings):
             frames.extend(scene_frames(item, config, base, style, font_path, index, warnings))
         elif kind == "image":
             frames.append(image_frame(item, base, font_path, index))
+        elif kind == "card":
+            raise ConfigError("kind=card 需要启用 HTML/CSS 渲染模式（移除 renderer=pillow）")
         else:
-            raise ConfigError(f"images[{index}].kind 仅支持 scene / image")
+            raise ConfigError(f"images[{index}].kind 仅支持 scene / image / card")
     return frames
 
 

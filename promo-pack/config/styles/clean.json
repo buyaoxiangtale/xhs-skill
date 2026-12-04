@@ -1,0 +1,14 @@
+{
+  "_comment": "干净稳重：硬切 + 缓慢推拉，不加装饰。像正经游戏 PV。",
+  "id": "clean",
+  "particles": {"count": 0, "r_min": 0, "r_max": 0, "alpha": 0, "drift": 0},
+  "light_sweep": {"enabled": false},
+  "eye_closeup": {"enabled": false},
+  "zoom_kbs": {"start": 1.0, "end": 1.04},
+  "heartbeat": {"enabled": false},
+  "text_reveal": {"mode": "fade", "per_char_seconds": 0.03, "glow": false},
+  "slowmo": null,
+  "color_tones": {"neutral": null},
+  "outro": {"blur": 4, "glow_alpha": 30, "color": [245, 245, 245]},
+  "cut": "hard"
+}

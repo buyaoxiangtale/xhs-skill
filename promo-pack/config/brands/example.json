@@ -1,0 +1,10 @@
+{
+  "_comment": "落款模板示例。brand.required=true 时机检强制文案带落款。视频落版显示 display（不显示网址——网址放文案与置顶评论）。把你的真实配置存到 ~/.promo-pack/private/ 下（不随包分发），或由 pack.json 直接内联。",
+  "name": "示例品牌",
+  "display": "",
+  "url": "https://example.com",
+  "attribution": "图文由 示例品牌 制作",
+  "required": false,
+  "comment_line": "在线试玩：{url}",
+  "pinned_comment": "在线试玩：{url}，评论区告诉我你的选择～"
+}

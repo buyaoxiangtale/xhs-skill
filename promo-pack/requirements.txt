@@ -1,0 +1,5 @@
+# promo-pack 依赖
+# 必需
+Pillow>=10.0.0
+# 可选（视频/音效编码；没装且系统无 ffmpeg 时会自动回退）
+imageio-ffmpeg>=0.4.9

@@ -1,0 +1,19 @@
+{
+  "_note": "以下字数为「建议值」，平台规则会变，按需自行调整。",
+  "id": "bilibili",
+  "label": "B站",
+  "title_max": 80,
+  "body_max": 2000,
+  "images_min": 0,
+  "images_max": 9,
+  "image_profile": "wide_169",
+  "video_profile": "wide_169",
+  "tag_style": "inline_hash",
+  "tag_separator": " ",
+  "attribution_required": false,
+  "extra_rules": [
+    "标题可长，建议「作品名 | 钩子」格式",
+    "简介里写清这是什么、怎么玩、链接放哪",
+    "话题标签放简介末尾"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "project": "星屑之约",
+  "tagline": "如果那晚的流星，真的听到了我的愿望",
+  "audience": "乙游/二创同人",
+  "brand": {"name": "示例品牌", "url": "https://example.com", "attribution": "图文由 示例品牌 制作", "required": false},
+  "style": "otome",
+  "template": "auto",
+  "images": [
+    {"path": "materials/01_hook.png", "caption": "「你许了什么愿？」", "speaker": "星野", "tone": "warm"},
+    {"path": "materials/02_meet.png", "caption": "「……才不告诉你。说了就不灵了。」", "speaker": "小雨", "tone": "warm"},
+    {"path": "materials/03_rain.png", "caption": "「那，换我替你许一个。」", "speaker": "星野", "tone": "cool"},
+    {"path": "materials/04_climax.png", "caption": "「这次，换我来找你。」", "speaker": "小雨", "tone": "violet"},
+    {"path": "materials/05_end.png", "caption": "《星屑之约》第一章 · 星夜之愿", "speaker": "", "tone": "neutral"}
+  ],
+  "audio": [{"path": "materials/voice_demo.wav", "for_index": 1}],
+  "platforms": ["xhs"],
+  "tag_pool": ["AI创作", "视觉小说", "galgame", "AI", "独立游戏"],
+  "notes": "示例：校园奇幻，两个角色在流星夜立下约定"
+}

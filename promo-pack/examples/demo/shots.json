@@ -1,0 +1,81 @@
+[
+  {
+    "kind": "hook",
+    "caption": "如果那晚的流星，真的听到了我的愿望",
+    "seconds": 2.5,
+    "audio": null
+  },
+  {
+    "kind": "line",
+    "index": 0,
+    "src": "materials/01_hook.png",
+    "caption": "「你许了什么愿？」",
+    "speaker": "星野",
+    "character": "",
+    "tone": "warm",
+    "sprites": [],
+    "bg": "",
+    "audio": null,
+    "seconds": null
+  },
+  {
+    "kind": "line",
+    "index": 1,
+    "src": "materials/02_meet.png",
+    "caption": "「……才不告诉你。说了就不灵了。」",
+    "speaker": "小雨",
+    "character": "",
+    "tone": "warm",
+    "sprites": [],
+    "bg": "",
+    "audio": "materials/voice_demo.wav",
+    "seconds": null
+  },
+  {
+    "kind": "climax",
+    "index": 2,
+    "src": "materials/03_rain.png",
+    "caption": "「那，换我替你许一个。」",
+    "speaker": "星野",
+    "character": "",
+    "tone": "cool",
+    "sprites": [],
+    "bg": "",
+    "audio": null,
+    "seconds": null
+  },
+  {
+    "kind": "line",
+    "index": 3,
+    "src": "materials/04_climax.png",
+    "caption": "「这次，换我来找你。」",
+    "speaker": "小雨",
+    "character": "",
+    "tone": "violet",
+    "sprites": [],
+    "bg": "",
+    "audio": null,
+    "seconds": null
+  },
+  {
+    "kind": "line",
+    "index": 4,
+    "src": "materials/05_end.png",
+    "caption": "《星屑之约》第一章 · 星夜之愿",
+    "speaker": "",
+    "character": "",
+    "tone": "neutral",
+    "sprites": [],
+    "bg": "",
+    "audio": null,
+    "seconds": null
+  },
+  {
+    "kind": "outro",
+    "caption": "你会选谁？评论区告诉我",
+    "title": "星屑之约",
+    "url": "https://example.com",
+    "seconds": 3.5,
+    "audio": null
+  }
+]

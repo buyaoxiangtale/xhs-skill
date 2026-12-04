@@ -1,0 +1,19 @@
+{
+  "_note": "以下字数为「建议值」，平台规则会变，按需自行调整。",
+  "id": "xhs",
+  "label": "小红书",
+  "title_max": 20,
+  "body_max": 1000,
+  "images_min": 3,
+  "images_max": 18,
+  "image_profile": "xhs_34",
+  "video_profile": "vertical_916",
+  "tag_style": "inline_hash",
+  "tag_separator": " ",
+  "attribution_required": false,
+  "extra_rules": [
+    "首句必须是钩子，能让人停下来",
+    "正文用 emoji 或空行分段，不要整段糊在一起",
+    "结尾留一个互动问题"
+  ]
+}

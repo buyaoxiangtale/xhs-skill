@@ -1,6 +1,6 @@
 # post.json 配置与迁移
 
-只读取本地 UTF-8 JSON 和本地素材，不下载文件、不访问账号、不执行发布。Python 3.10+，依赖 Pillow（支持 `Image.Resampling` 的版本）。
+只读取本地 UTF-8 JSON 和本地素材，不下载文件、不访问账号、不执行发布。Python 3.10+，依赖 Pillow（支持 `Image.Resampling` 的版本）；启用 HTML/CSS 高质感渲染时使用本机 Playwright Chromium。
 
 ## 顶层字段
 
@@ -8,16 +8,18 @@
 | --- | --- |
 | `version` | 必填，固定 `1` |
 | `work_title` | 必填，作品名。VN 场景默认绘入角标，可逐页关闭 |
+| `renderer` | 可选，`pillow` / `html` / `auto`。指定 `theme`、`card`、`layout` 或 `context_hook` 时自动启用 `html`；旧配置默认 `pillow` |
+| `theme` | 可选，审美主题 ID（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）或覆盖对象 |
 | `editorial_brief` | 作品介绍模式填工作目录中已写好的理解稿路径。纯素材整理兼容旧配置。 |
 | `chapter_tag` | 可选，情景/章节说明；过宽时报错，不裁掉文字 |
-| `font` | 可选，本地中文字体路径；省略时探测微软雅黑、黑体、Noto CJK、文泉驿或苹方，均不可用时报错 |
+| `font` | 可选，本地中文字体路径；省略时探测鸿蒙黑体、思源黑体/宋体、微软雅黑、Noto CJK 或苹方 |
 | `output_dir` | 默认 `out`，每次生成新的 `pack-包编号` 子目录；同内容再次运行也保留独立目录 |
 | `background` | 可选，scene 的默认背景；仅有 image 项时不读取它 |
 | `portraits` | 角色名到透明 PNG 路径的对象，仅加载实际引用的角色 |
 | `text_overflow` | `error`（默认）或 `paginate`；后者完整分页，每张最多三行 |
 | `style` | 可选，覆盖下面的默认样式 |
 | `post` | 必填，发布文案与目标平台 |
-| `images` | 必填，非空有序数组；scene / image 可任意混排，按此顺序出图 |
+| `images` | 必填，非空有序数组；`card` / `scene` / `image` 可任意混排，按此顺序出图 |
 | `number_notes` | 可选。为观众需要知道的精确数字登记原句、出处与保留理由，只进入审核材料 |
 
 相对路径都相对于 `post.json` 所在目录。`--output DIR` 是唯一例外，它按命令行当前目录解析。不展开 shell 变量；Windows JSON 路径用 `/`，或把反斜杠写成 `\\`。未知配置字段会报错，避免拼错后悄悄用默认值。
@@ -80,6 +82,36 @@
 透明边缘不会因压暗而变得更不透明。人物突出、脸是否被裁、表情是否对应台词，仍需看图验收。
 
 长对白用 `paginate` 时，同一 scene 会变成多张，人物与背景保持一致。manifest 每张记录 `page` / `pages`、本页 `text` 和完整 `source_text`；按顺序拼接本页 `text` 可恢复完整原句，包括原有换行。不会加省略号或改写台词。
+
+在 HTML 审美模式下，`scene` 还支持：
+- `layout`：`cinema_scene`（默认电影字幕 + 立绘底部羽化融合，去掉传统笨重方框）或 `classic_vn`（毛玻璃半透明 VN 对话框）。
+- `context_hook`：画面顶部 10–18 字推荐人前情导读，帮助零背景路人秒懂上下文；自动计入 `printed_text` 预检。
+- `kicker` / `theme` / `grain` / `grade` / `bg_blur`：单页微调主题、颗粒度、色调与背景虚化。
+
+## card：杂志封面 / 人物档案 / 斜切分屏 / 剧照框 / 互动选项
+
+```json
+{
+  "kind": "card",
+  "layout": "choice_ending",
+  "background": "assets/room.png",
+  "kicker": "YOUR CHOICE",
+  "prompt": "如果是你，你会怎么选？",
+  "choices": ["假装不认识他，转身离开", "追出去把话说清楚"],
+  "footer": "《作品名》 · 第一章",
+  "art_text": "",
+  "source": {"locator": "第一章末尾分支", "visual": "雨夜便利店门口抉择画面"}
+}
+```
+
+支持的 `layout`（审美规范见 [aesthetic-craft.md](aesthetic-craft.md)）：
+- `poster_cover`：P1 电影海报封面（禁止传统对话框）。支持 `title`、`subtitle`、`kicker`、`title_position`（`top`/`bottom`/`center`）、`centering`、`sprites`。
+- `dossier_card`：P2 人物/世界观档案卡。支持 `title`（角色名）、`kicker`、`tags`（短标签数组）、`summary`（1–2 句介绍）、`sprites` 或 `path`。
+- `split_dialogue`：斜切双人对手戏分屏。`panels` 为长度 2 的数组，每项含 `image`/`background`、`sprite`（可选角色名）、`centering`、`label`；底部可配 `speaker` + `text`，顶部可配 `context_hook`。
+- `editorial_still`：质感剧照卡。`frame` 支持 `full`、`polaroid`、`letterbox`、`magazine_inset`；可配 `title`、`subtitle`、`context_hook`、`text`。
+- `choice_ending`：P6 分支互动收尾。支持 `prompt`、`choices`（字符串或 `{"label","text"}` 数组）、`footer`、`kicker`。
+
+所有 `card` 项渲染出的文字都会自动写入 `printed_text` 进入文案与数字预检。
 
 ## image：散图或真实截图
 

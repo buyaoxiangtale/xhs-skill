@@ -1,0 +1,16 @@
+{
+  "_comment": "梗向：快切、字卡、反差字幕。节奏密，适合二创反差/吐槽内容。",
+  "id": "meme",
+  "particles": {"count": 0, "r_min": 0, "r_max": 0, "alpha": 0, "drift": 0},
+  "light_sweep": {"enabled": false},
+  "eye_closeup": {"enabled": false},
+  "zoom_kbs": {"start": 1.0, "end": 1.03},
+  "heartbeat": {"enabled": false},
+  "text_reveal": {"mode": "char_pop", "per_char_seconds": 0.05, "glow": false},
+  "slowmo": null,
+  "color_tones": {"neutral": null},
+  "outro": {"blur": 0, "glow_alpha": 0, "color": null},
+  "cut": "quick",
+  "quick_cut_seconds": 1.4,
+  "caption_pop": {"enabled": true, "font_ratio": 0.075, "stroke": true}
+}

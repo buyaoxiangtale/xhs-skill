@@ -1,0 +1,26 @@
+{
+  "_comment": "乙游质感·心动向（默认）：光斑粒子、漏光转场、眼神特写、极慢推近、色调分级、逐字柔光字幕、心跳脉冲、慢镜、柔焦落版。不用 RGB 故障/速度线/震屏。",
+  "id": "otome",
+  "particles": {"count": 26, "r_min": 6, "r_max": 22, "alpha": 46, "drift": 0.35},
+  "light_sweep": {"enabled": true, "color": [255, 214, 160], "alpha": 60, "seconds": 1.1},
+  "eye_closeup": {"enabled": true, "crop_top_ratio": 0.06, "crop_h_ratio": 0.42, "zoom": 1.9},
+  "zoom_kbs": {"start": 1.0, "end": 1.06},
+  "heartbeat": {"enabled": true, "scale": 1.012, "vignette": 0.12},
+  "text_reveal": {"mode": "char_soft", "per_char_seconds": 0.08, "glow": true},
+  "slowmo": {"rate": 0.85},
+  "color_tones": {
+    "warm": [255, 236, 210],
+    "cool": [210, 228, 255],
+    "violet": [236, 216, 255],
+    "neutral": null
+  },
+  "outro": {"blur": 8, "glow_alpha": 55, "color": [255, 240, 214]},
+  "cut": "hard",
+  "vn": {
+    "_comment": "视觉小说感：打字机/对话框滑入/黑场过渡/选项界面",
+    "type_per_char": 0.055,
+    "box_slide": 0.28,
+    "fade": 0.12,
+    "advance_blink": true
+  }
+}

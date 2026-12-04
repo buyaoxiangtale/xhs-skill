@@ -1,18 +1,20 @@
 {
   "version": 1,
   "work_title": "《作品名》",
+  "theme": "noir_cinema",
+  "renderer": "html",
   "editorial_brief": "作品理解稿.md",
   "chapter_tag": "第一章 · 情景名",
   "output_dir": "out",
   "number_notes": [],
-  "text_overflow": "error",
+  "text_overflow": "paginate",
   "background": "assets/background.png",
   "portraits": {
     "角色名": "assets/portrait.png"
   },
   "style": {
     "name_colors": {
-      "角色名": "#7058a8e8"
+      "角色名": "#d4b88ce8"
     }
   },
   "post": {
@@ -23,16 +25,32 @@
   },
   "images": [
     {
-      "kind": "image",
+      "kind": "card",
+      "layout": "poster_cover",
       "path": "assets/cover.png",
-      "fit": "cover",
-      "lettering": [
-        {"text": "填写本次标题", "xy": [72, 96], "size": 78, "color": "#fff8ed"}
-      ],
+      "centering": [0.5, 0.35],
+      "kicker": "VISUAL NOVEL",
+      "title": "填写本次标题",
+      "subtitle": "用12字情绪钩子让路人忍不住翻页",
+      "title_position": "bottom",
+      "art_text": "",
       "source": {"locator": "填写对应的原作场景", "visual": "填写封面中的动作与素材出处"}
     },
     {
+      "kind": "card",
+      "layout": "dossier_card",
+      "kicker": "CHARACTER DOSSIER",
+      "title": "角色名",
+      "tags": ["身份标签一", "性格标签二"],
+      "summary": "用两句话向零背景路人交代主角想要什么、卡在什么困局里。",
+      "sprites": [{"name": "角色名"}],
+      "art_text": "",
+      "source": {"locator": "人物设定 / 第一章开场", "visual": "角色半身立绘档案卡"}
+    },
+    {
       "kind": "scene",
+      "layout": "cinema_scene",
+      "context_hook": "上导读：用12字交代刚发生的前情或秘密",
       "show_tag": false,
       "speaker": "角色名",
       "text": "替换为已经核对过的真实剧本原句。",
@@ -41,6 +59,7 @@
           "name": "角色名"
         }
       ],
+      "art_text": "",
       "source": {
         "role": "quote",
         "locator": "填写本版路线、章节与段落",
@@ -50,12 +69,18 @@
       }
     },
     {
-      "kind": "image",
-      "path": "assets/portrait.png",
-      "fit": "solid",
-      "matte": "#f6f3ef",
-      "art_text": "【待填写卡面可辨文字】",
-      "source": "填写角色立绘素材ID"
+      "kind": "card",
+      "layout": "choice_ending",
+      "background": "assets/background.png",
+      "kicker": "YOUR CHOICE",
+      "prompt": "如果是你，你会怎么选？",
+      "choices": [
+        "选项A：写原作真实分支抉择",
+        "选项B：写另一条抉择"
+      ],
+      "footer": "《作品名》 · 第一章",
+      "art_text": "",
+      "source": {"locator": "填写对应的分支节点", "visual": "末页互动选择卡"}
     }
   ]
 }

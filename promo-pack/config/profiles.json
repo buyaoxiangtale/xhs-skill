@@ -1,0 +1,47 @@
+{
+  "_comment": "三套画布。box_bottom 是对话框距画布底边距离；safe_right/safe_bottom 是平台 UI 遮挡区，内容不进。",
+  "xhs_34": {
+    "label": "小红书图文 3:4",
+    "w": 1080,
+    "h": 1440,
+    "sprite_speaker": 980,
+    "sprite_other": 850,
+    "box_h": 240,
+    "box_bottom": 40,
+    "font_name": 40,
+    "font_body": 38,
+    "font_caption": 54,
+    "safe_right": 0,
+    "safe_bottom": 0
+  },
+  "vertical_916": {
+    "label": "竖版视频 9:16",
+    "w": 1080,
+    "h": 1920,
+    "sprite_speaker": 1450,
+    "sprite_other": 1200,
+    "bg_blur": 14,
+    "bg_dim": 0.35,
+    "box_h": 280,
+    "box_bottom": 300,
+    "font_name": 46,
+    "font_body": 44,
+    "font_caption": 72,
+    "safe_right": 160,
+    "safe_bottom": 300
+  },
+  "wide_169": {
+    "label": "横版 16:9",
+    "w": 1536,
+    "h": 864,
+    "sprite_speaker": 820,
+    "sprite_other": 700,
+    "box_h": 190,
+    "box_bottom": 24,
+    "font_name": 34,
+    "font_body": 32,
+    "font_caption": 46,
+    "safe_right": 0,
+    "safe_bottom": 0
+  }
+}

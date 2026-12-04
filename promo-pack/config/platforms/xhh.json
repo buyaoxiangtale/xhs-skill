@@ -1,0 +1,20 @@
+{
+  "_note": "以下字数为「建议值」，平台规则会变，按需自行调整。",
+  "id": "xhh",
+  "label": "小黑盒",
+  "title_max": 50,
+  "body_max": 5000,
+  "images_min": 3,
+  "images_max": 20,
+  "image_profile": "wide_169",
+  "video_profile": "wide_169",
+  "tag_style": "inline_hash",
+  "tag_separator": " ",
+  "attribution_required": true,
+  "attribution_template": "图文由 {brand_name} 制作",
+  "extra_rules": [
+    "标题可以用长句，把梗讲清楚",
+    "正文可以长，但要分段加小标题",
+    "末尾必须带署名"
+  ]
+}

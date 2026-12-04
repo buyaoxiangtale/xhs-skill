@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Playwright HTML/CSS transparent RGBA overlay renderer for promo-pack video & covers."""
+from __future__ import annotations
+
+import atexit
+import functools
+import html
+import io
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+SERIF_CANDIDATES = (
+    "C:/Windows/Fonts/NotoSerifSC-VF.ttf",
+    "C:/Windows/Fonts/STZHONGS.TTF",
+    "C:/Windows/Fonts/STSONG.TTF",
+    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+    "/System/Library/Fonts/Songti.ttc",
+)
+
+SANS_CANDIDATES = (
+    "C:/Windows/Fonts/HarmonyOS_Sans_SC_Medium.ttf",
+    "C:/Windows/Fonts/HarmonyOS_Sans_SC_Regular.ttf",
+    "C:/Windows/Fonts/NotoSansSC-VF.ttf",
+    "C:/Windows/Fonts/msyh.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+)
+
+THEME_TOKENS: dict[str, dict[str, str]] = {
+    "noir_cinema": {"accent": "#d4b88c", "ink": "#f6f2ea", "glass": "rgba(10, 14, 22, 0.72)"},
+    "warm_healing": {"accent": "#e49d85", "ink": "#fdfaf4", "glass": "rgba(24, 18, 16, 0.64)"},
+    "editorial_magazine": {"accent": "#e07a5f", "ink": "#f5f2eb", "glass": "rgba(16, 18, 22, 0.72)"},
+    "ethereal_fantasy": {"accent": "#e2cda0", "ink": "#f5f2eb", "glass": "rgba(14, 18, 34, 0.72)"},
+    "cyber_pop": {"accent": "#5eead4", "ink": "#f5f7fa", "glass": "rgba(10, 14, 24, 0.78)"},
+}
+
+
+def _esc(text: str | None) -> str:
+    return html.escape(text or "", quote=True).replace("\n", "<br/>")
+
+
+@functools.lru_cache(maxsize=1)
+def _font_css() -> str:
+    rules: list[str] = []
+    for family, cands in (("PVSerif", SERIF_CANDIDATES), ("PVSans", SANS_CANDIDATES)):
+        for raw in cands:
+            p = Path(raw)
+            if p.is_file():
+                fmt = "opentype" if p.suffix.lower() == ".otf" else "truetype"
+                wt = "100 900" if "VF" in p.name else "400"
+                rules.append(
+                    f"@font-face {{ font-family:'{family}'; src:url('{p.resolve().as_uri()}') format('{fmt}'); "
+                    f"font-weight:{wt}; font-style:normal; font-display:block; }}"
+                )
+                break
+    return "\n".join(rules)
+
+
+class _OverlayBrowser:
+    def __init__(self) -> None:
+        self._pw = None
+        self._browser = None
+        self._tmp: tempfile.TemporaryDirectory[str] | None = None
+        self._counter = 0
+        self._unavailable = False
+
+    def render(self, html_doc: str, w: int, h: int) -> Image.Image | None:
+        if self._unavailable:
+            return None
+        try:
+            if self._browser is None:
+                from playwright.sync_api import sync_playwright
+                self._pw = sync_playwright().start()
+                self._browser = self._pw.chromium.launch()
+                self._tmp = tempfile.TemporaryDirectory(prefix="pv_overlay_")
+            assert self._tmp is not None
+            self._counter += 1
+            page = self._browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
+            try:
+                html_path = Path(self._tmp.name) / f"ov_{self._counter:04d}.html"
+                html_path.write_text(html_doc, encoding="utf-8")
+                page.goto(html_path.as_uri(), wait_until="load")
+                page.evaluate("() => document.fonts.ready")
+                raw = page.screenshot(type="png", omit_background=True)
+                with Image.open(io.BytesIO(raw)) as im:
+                    return im.convert("RGBA")
+            finally:
+                page.close()
+        except Exception:
+            self._unavailable = True
+            return None
+
+    def close(self) -> None:
+        try:
+            if self._browser is not None:
+                self._browser.close()
+            if self._pw is not None:
+                self._pw.stop()
+            if self._tmp is not None:
+                self._tmp.cleanup()
+        except Exception:
+            pass
+        self._browser = None
+        self._pw = None
+        self._tmp = None
+
+
+_BROWSER = _OverlayBrowser()
+atexit.register(_BROWSER.close)
+
+
+def _doc(w: int, h: int, css: str, body: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><style>
+{_font_css()}
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+html, body {{
+  width: {w}px; height: {h}px; overflow: hidden; background: transparent;
+  font-family: 'PVSans', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'PingFang SC', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}}
+.stage {{ position: relative; width: {w}px; height: {h}px; background: transparent; }}
+{css}
+</style></head>
+<body><div class="stage">{body}</div></body></html>"""
+
+
+def render_video_text_layer(
+    shot: dict[str, Any],
+    cut: dict[str, Any],
+    prof: dict[str, Any],
+    accent: str,
+    theme_id: str = "noir_cinema",
+) -> Image.Image | None:
+    """Render cinema-grade transparent RGBA text overlay for a 9:16 or 16:9 video cut."""
+    w, h = prof["w"], prof["h"]
+    safe_r = prof.get("safe_right", 0)
+    box_bottom = prof.get("box_bottom", round(h * 0.17))
+    tokens = THEME_TOKENS.get(theme_id, THEME_TOKENS["noir_cinema"])
+    accent_color = accent or tokens["accent"]
+    left = round(w * 0.06)
+    right = max(left + 200, w - safe_r - left)
+
+    title = cut.get("headline") or ""
+    hook = cut.get("context_hook") or shot.get("context_hook") or ""
+    caption = shot.get("caption") or ""
+    speaker = shot.get("speaker") or ""
+    role = (shot.get("source") or {}).get("role")
+    is_dialogue = cut.get("caption") == "dialogue"
+
+    top_scrim = (
+        '<div class="top-scrim"></div>'
+        if (title or hook)
+        else ""
+    )
+    bottom_scrim = (
+        '<div class="bottom-scrim"></div>'
+        if (caption and not is_dialogue)
+        else ""
+    )
+
+    head_parts: list[str] = []
+    if hook:
+        head_parts.append(
+            f'<div class="hook-pill"><span class="hook-bar"></span><span>{_esc(hook)}</span></div>'
+        )
+    if title:
+        head_parts.append(
+            f'<div class="headline-wrap"><div class="headline-bar"></div>'
+            f'<div class="headline-text">{_esc(title)}</div></div>'
+        )
+    top_html = f'<div class="top-zone">{"".join(head_parts)}</div>' if head_parts else ""
+
+    bottom_html = ""
+    if caption:
+        if is_dialogue:
+            sp_html = f'<div class="vn-speaker">{_esc(speaker)}</div>' if speaker and speaker != "旁白" else ""
+            bottom_html = (
+                f'<div class="vn-box">{sp_html}<div class="vn-text">{_esc(caption)}</div></div>'
+            )
+        else:
+            sp_row = (
+                f'<div class="sub-speaker"><span class="sub-dot"></span><span>{_esc(speaker)}</span>'
+                f'<span class="sub-rule"></span></div>'
+                if role == "quote" and speaker and speaker != "旁白"
+                else ""
+            )
+            bottom_html = (
+                f'<div class="sub-zone">{sp_row}<div class="sub-text">{_esc(caption)}</div></div>'
+            )
+
+    css = f"""
+    .top-scrim {{
+      position: absolute; left: 0; right: 0; top: 0; height: {round(h * 0.30)}px;
+      background: linear-gradient(180deg, rgba(6,8,14,0.82) 0%, rgba(6,8,14,0.34) 55%, rgba(6,8,14,0) 100%);
+    }}
+    .bottom-scrim {{
+      position: absolute; left: 0; right: 0; bottom: 0; height: {round(h * 0.44)}px;
+      background: linear-gradient(0deg, rgba(6,8,14,0.92) 0%, rgba(6,8,14,0.68) 48%, rgba(6,8,14,0) 100%);
+    }}
+    .top-zone {{
+      position: absolute; top: {round(h * 0.085)}px; left: {left}px; right: {w - right}px;
+      display: flex; flex-direction: column; gap: 18px; align-items: flex-start;
+    }}
+    .hook-pill {{
+      display: inline-flex; align-items: center; gap: 14px;
+      padding: 12px 22px 12px 16px; border-radius: 10px;
+      background: rgba(12, 15, 22, 0.72);
+      border: 1px solid rgba(255,255,255,0.16);
+      font-size: {round(w * 0.029)}px; line-height: 1.4; color: #f6f3ec;
+    }}
+    .hook-bar {{
+      flex: 0 0 4px; align-self: stretch; min-height: 24px;
+      border-radius: 2px; background: {accent_color};
+    }}
+    .headline-wrap {{
+      display: flex; align-items: stretch; gap: 18px;
+    }}
+    .headline-bar {{
+      width: 5px; border-radius: 3px; background: {accent_color};
+      box-shadow: 0 0 14px rgba(0,0,0,0.55);
+    }}
+    .headline-text {{
+      font-family: 'PVSerif', 'PVSans', serif;
+      font-size: {round(w * 0.058)}px; font-weight: 700; line-height: 1.28;
+      letter-spacing: 0.08em; color: #faf7f0;
+      text-shadow: 0 4px 22px rgba(0,0,0,0.78), 0 1px 4px rgba(0,0,0,0.85);
+    }}
+    .sub-zone {{
+      position: absolute; bottom: {box_bottom}px; left: {left}px; right: {w - right}px;
+      display: flex; flex-direction: column; gap: 14px;
+    }}
+    .sub-speaker {{
+      display: inline-flex; align-items: center; gap: 12px;
+      font-size: {round(w * 0.030)}px; font-weight: 600; letter-spacing: 0.12em;
+      color: {accent_color}; text-shadow: 0 2px 10px rgba(0,0,0,0.72);
+    }}
+    .sub-dot {{
+      width: 9px; height: 9px; border-radius: 50%; background: {accent_color};
+    }}
+    .sub-rule {{
+      width: 44px; height: 1px; background: rgba(255,255,255,0.28);
+    }}
+    .sub-text {{
+      font-size: {round(w * 0.044)}px; line-height: 1.54; font-weight: 500;
+      color: #faf7f2; letter-spacing: 0.02em;
+      text-shadow: 0 3px 16px rgba(0,0,0,0.82), 0 1px 3px rgba(0,0,0,0.90);
+    }}
+    .vn-box {{
+      position: absolute; bottom: {box_bottom}px; left: {left}px; right: {w - right}px;
+      padding: 36px 38px 32px; border-radius: 22px;
+      background: {tokens['glass']};
+      border: 1px solid rgba(255,255,255,0.18);
+      box-shadow: 0 20px 48px rgba(0,0,0,0.48);
+    }}
+    .vn-speaker {{
+      position: absolute; top: -24px; left: 26px;
+      padding: 8px 22px; border-radius: 10px;
+      background: {accent_color}; color: #16181e;
+      font-size: {prof.get('font_name', 42)}px; font-weight: 700;
+    }}
+    .vn-text {{
+      font-size: {prof.get('font_body', 40)}px; line-height: 1.50; color: #f6f7fa;
+    }}
+    """
+    return _BROWSER.render(_doc(w, h, css, top_scrim + bottom_scrim + top_html + bottom_html), w, h)
+
+
+def render_cover_overlay(
+    w: int,
+    h: int,
+    title: str,
+    subtitle: str = "",
+    theme_id: str = "noir_cinema",
+) -> Image.Image | None:
+    """Render movie-poster cover typography overlay."""
+    tokens = THEME_TOKENS.get(theme_id, THEME_TOKENS["noir_cinema"])
+    css = f"""
+    .cover-scrim {{
+      position: absolute; left: 0; right: 0; bottom: 0; height: {round(h * 0.48)}px;
+      background: linear-gradient(0deg, rgba(6,8,14,0.94) 0%, rgba(6,8,14,0.68) 48%, rgba(6,8,14,0) 100%);
+    }}
+    .cover-copy {{
+      position: absolute; left: {round(w * 0.07)}px; right: {round(w * 0.07)}px; bottom: {round(h * 0.14)}px;
+      display: flex; flex-direction: column; gap: 18px;
+    }}
+    .cover-kicker {{
+      display: inline-flex; align-items: center; gap: 14px;
+      font-size: {round(w * 0.024)}px; letter-spacing: 0.22em; color: {tokens['accent']};
+    }}
+    .cover-line {{ width: 40px; height: 2px; background: {tokens['accent']}; }}
+    .cover-title {{
+      font-family: 'PVSerif', 'PVSans', serif;
+      font-size: {max(44, round(w * 0.068))}px; font-weight: 700; line-height: 1.24;
+      letter-spacing: 0.10em; color: #faf7f0;
+      text-shadow: 0 6px 28px rgba(0,0,0,0.72);
+    }}
+    .cover-sub {{
+      font-size: {round(w * 0.032)}px; line-height: 1.5; color: rgba(248,244,236,0.86);
+    }}
+    """
+    sub_html = f'<div class="cover-sub">{_esc(subtitle)}</div>' if subtitle else ""
+    body = (
+        '<div class="cover-scrim"></div>'
+        '<div class="cover-copy">'
+        '<div class="cover-kicker"><span class="cover-line"></span><span>VISUAL NOVEL</span></div>'
+        f'<div class="cover-title">{_esc(title)}</div>{sub_html}</div>'
+    )
+    return _BROWSER.render(_doc(w, h, css, body), w, h)
