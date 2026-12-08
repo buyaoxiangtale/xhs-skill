@@ -139,15 +139,20 @@ def render_video_text_layer(
 ) -> Image.Image | None:
     """Render cinema-grade transparent RGBA text overlay for a 9:16 or 16:9 video cut."""
     w, h = prof["w"], prof["h"]
-    safe_r = prof.get("safe_right", 0)
-    box_bottom = prof.get("box_bottom", round(h * 0.17))
+    # Respect SOP safe zones in 9:16 portrait video: bottom 22% and right 15%.
+    is_portrait = h > w
+    safe_r = max(prof.get("safe_right", 0), round(w * 0.15) if is_portrait else 0)
+    box_bottom = max(prof.get("box_bottom", round(h * 0.17)), round(h * 0.22) if is_portrait else 0)
     tokens = THEME_TOKENS.get(theme_id, THEME_TOKENS["noir_cinema"])
     accent_color = accent or tokens["accent"]
     left = round(w * 0.06)
-    right = max(left + 200, w - safe_r - left)
+    right = max(left + 200, w - safe_r - round(w * 0.04))
 
     title = cut.get("headline") or ""
     hook = cut.get("context_hook") or shot.get("context_hook") or ""
+    rewind_label = cut.get("rewind_label") or ""
+    stamp = cut.get("stamp")
+    rewrite_box = cut.get("rewrite_box")
     caption = shot.get("caption") or ""
     speaker = shot.get("speaker") or ""
     role = (shot.get("source") or {}).get("role")
@@ -155,16 +160,20 @@ def render_video_text_layer(
 
     top_scrim = (
         '<div class="top-scrim"></div>'
-        if (title or hook)
+        if (title or hook or rewind_label)
         else ""
     )
     bottom_scrim = (
         '<div class="bottom-scrim"></div>'
-        if (caption and not is_dialogue)
+        if (caption and not is_dialogue) or rewrite_box
         else ""
     )
 
     head_parts: list[str] = []
+    if rewind_label:
+        head_parts.append(
+            f'<div class="rewind-pill"><span>⏪</span><span>{_esc(rewind_label)}</span></div>'
+        )
     if hook:
         head_parts.append(
             f'<div class="hook-pill"><span class="hook-bar"></span><span>{_esc(hook)}</span></div>'
@@ -175,6 +184,31 @@ def render_video_text_layer(
             f'<div class="headline-text">{_esc(title)}</div></div>'
         )
     top_html = f'<div class="top-zone">{"".join(head_parts)}</div>' if head_parts else ""
+
+    stamp_html = ""
+    if isinstance(stamp, dict) and stamp.get("title"):
+        badge = stamp.get("badge") or "BAD END"
+        tone = stamp.get("tone", "crimson")
+        border_c = "#e14b4b" if tone == "crimson" else accent_color
+        badge_c = "#ff9c9c" if tone == "crimson" else accent_color
+        stamp_html = (
+            f'<div class="stamp-anchor"><div class="stamp-seal" style="border-color:{border_c};">'
+            f'<div class="stamp-badge" style="color:{badge_c};">{_esc(badge)}</div>'
+            f'<div class="stamp-title">{_esc(stamp["title"])}</div>'
+            f'</div></div>'
+        )
+
+    rewrite_html = ""
+    if isinstance(rewrite_box, dict) and rewrite_box.get("prompt"):
+        brand = rewrite_box.get("brand") or "if_line · 实时改写"
+        status = rewrite_box.get("status") or "AI 实时改写中…"
+        rewrite_html = (
+            f'<div class="rewrite-card">'
+            f'<div class="rewrite-head"><span class="rewrite-brand">{_esc(brand)}</span>'
+            f'<span class="rewrite-status"><span class="rewrite-dot"></span><span>{_esc(status)}</span></span></div>'
+            f'<div class="rewrite-input"><span>{_esc(rewrite_box["prompt"])}</span>'
+            f'<span class="rewrite-cursor"></span></div></div>'
+        )
 
     bottom_html = ""
     if caption:
@@ -204,8 +238,8 @@ def render_video_text_layer(
       background: linear-gradient(0deg, rgba(6,8,14,0.92) 0%, rgba(6,8,14,0.68) 48%, rgba(6,8,14,0) 100%);
     }}
     .top-zone {{
-      position: absolute; top: {round(h * 0.085)}px; left: {left}px; right: {w - right}px;
-      display: flex; flex-direction: column; gap: 18px; align-items: flex-start;
+      position: absolute; top: {round(h * 0.058)}px; left: {left}px; right: {w - right}px;
+      display: flex; flex-direction: column; gap: 12px; align-items: flex-start;
     }}
     .hook-pill {{
       display: inline-flex; align-items: center; gap: 14px;
@@ -267,8 +301,71 @@ def render_video_text_layer(
     .vn-text {{
       font-size: {prof.get('font_body', 40)}px; line-height: 1.50; color: #f6f7fa;
     }}
+    .rewind-pill {{
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 9px 20px; border-radius: 999px;
+      background: rgba(20, 12, 18, 0.84);
+      border: 1px solid rgba(255, 168, 168, 0.42);
+      color: #ffd6d6; font-size: {round(w * 0.028)}px; font-weight: 700; letter-spacing: 0.08em;
+    }}
+    .stamp-anchor {{
+      position: absolute; bottom: {box_bottom + ((max(1, (len(caption) + 12) // 13) * round(w * 0.068) + (68 if (role == "quote" and speaker and speaker != "旁白") else 16) + 56) if caption else 32)}px;
+      left: {left}px; right: {w - right}px;
+      display: flex; justify-content: flex-start; pointer-events: none;
+    }}
+    .stamp-seal {{
+      display: inline-flex; flex-direction: column; gap: 4px;
+      padding: 14px 28px; border: 4px solid #e14b4b; border-radius: 10px;
+      background: rgba(20, 6, 10, 0.86);
+      box-shadow: 0 16px 40px rgba(0,0,0,0.55), inset 0 0 0 2px rgba(255,198,198,0.22);
+      transform: rotate(-6.2deg);
+    }}
+    .stamp-badge {{
+      font-size: {round(w * 0.022)}px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase;
+    }}
+    .stamp-title {{
+      font-family: 'PVSerif', 'PVSans', serif;
+      font-size: {round(w * 0.046)}px; font-weight: 700; line-height: 1.24; color: #fff3f0;
+    }}
+    .rewrite-card {{
+      position: absolute; bottom: {box_bottom + ((max(1, (len(caption) + 12) // 13) * round(w * 0.068) + (68 if (role == "quote" and speaker and speaker != "旁白") else 16) + 56) if caption else 24)}px;
+      left: {left}px; right: {w - right}px;
+      padding: 22px 26px 24px; border-radius: 16px;
+      background: rgba(14, 18, 28, 0.84);
+      border: 1px solid rgba(255,255,255,0.24);
+      box-shadow: 0 20px 52px rgba(0,0,0,0.56);
+      display: flex; flex-direction: column; gap: 14px;
+    }}
+    .rewrite-head {{
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    }}
+    .rewrite-brand {{
+      padding: 6px 14px; border-radius: 999px;
+      background: rgba(212, 184, 140, 0.20); border: 1px solid rgba(212, 184, 140, 0.35);
+      color: {accent_color}; font-size: {round(w * 0.023)}px; font-weight: 700;
+    }}
+    .rewrite-status {{
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: {round(w * 0.023)}px; color: rgba(244, 239, 230, 0.78);
+    }}
+    .rewrite-dot {{
+      width: 9px; height: 9px; border-radius: 50%; background: #5eead4;
+      box-shadow: 0 0 10px #5eead4;
+    }}
+    .rewrite-input {{
+      padding: 16px 18px; border-radius: 10px;
+      background: rgba(8, 10, 16, 0.76); border: 1px solid {accent_color};
+      display: flex; align-items: center; gap: 10px;
+      font-size: {round(w * 0.033)}px; line-height: 1.44; font-weight: 500; color: #ffffff;
+    }}
+    .rewrite-cursor {{
+      width: 4px; height: 32px; border-radius: 2px; background: {accent_color}; flex: 0 0 4px;
+    }}
     """
-    return _BROWSER.render(_doc(w, h, css, top_scrim + bottom_scrim + top_html + bottom_html), w, h)
+    return _BROWSER.render(
+        _doc(w, h, css, top_scrim + bottom_scrim + top_html + stamp_html + rewrite_html + bottom_html),
+        w, h,
+    )
 
 
 def render_cover_overlay(

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Offline unit tests for private-config ComfyUI media_gen.py."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import media_gen as mg  # noqa: E402
+
+
+class _FakeTransport:
+    def __init__(self, workflows: dict[str, dict], outputs: dict[str, bytes]) -> None:
+        self.workflows = workflows
+        self.outputs = outputs
+        self.uploaded: list[tuple[str, str]] = []
+        self.submitted: list[tuple[str, dict]] = []
+
+    def health(self, service: str) -> dict:
+        return {"ok": True, "comfyui_version": "0.3.99"}
+
+    def load_workflow(self, rel_path: str) -> dict:
+        return self.workflows[rel_path]
+
+    def upload_image(self, service: str, local_path: Path) -> str:
+        name = f"uploaded_{local_path.name}"
+        self.uploaded.append((service, name))
+        return name
+
+    def submit_prompt(self, service: str, payload: dict) -> str:
+        pid = f"pid_{service}_{len(self.submitted) + 1}"
+        self.submitted.append((service, payload))
+        return pid
+
+    def get_history(self, service: str, prompt_id: str) -> dict:
+        if service == "image":
+            return {
+                prompt_id: {
+                    "status": {"completed": True, "status_str": "success"},
+                    "outputs": {"9": {"images": [{"filename": "out.png", "subfolder": "bg", "type": "output"}]}},
+                }
+            }
+        return {
+            prompt_id: {
+                "status": {"completed": True, "status_str": "success"},
+                "outputs": {"14": {"videos": [{"filename": "clip.mp4", "subfolder": "cg", "type": "output"}]}},
+            }
+        }
+
+    def download_output(self, service: str, filename: str, subfolder: str, file_type: str, dest: Path) -> None:
+        mg._atomic_write_bytes(dest, self.outputs[service])
+
+
+class MediaGenTests(unittest.TestCase):
+    def setUp(self):
+        self.example = json.loads(mg.EXAMPLE_CONFIG.read_text(encoding="utf-8"))
+        self.t2i_wf = {
+            "prompt": {
+                "4": {"class_type": "CLIPTextEncode", "inputs": {"text": "old"}},
+                "6": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512}},
+                "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "old"}},
+            }
+        }
+        self.edit_wf = {
+            "prompt": {
+                "49": {"class_type": "EditPrompt", "inputs": {"prompt": "old"}},
+                "54": {"class_type": "LoadImage", "inputs": {"image": "old.png"}},
+                "55": {"class_type": "Resize", "inputs": {"width": 512, "height": 512}},
+                "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "old"}},
+            }
+        }
+        self.video_wf = {
+            "prompt": {
+                "5": {"class_type": "H3Video", "inputs": {"prompt": "old", "width": 480, "height": 864, "length": 56}},
+                "14": {"class_type": "SaveVideo", "inputs": {"filename_prefix": "old"}},
+            }
+        }
+
+    def test_private_config_dotenv_expansion_and_secret_redaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            priv_dir = root / "private"
+            priv_dir.mkdir()
+            (priv_dir / ".env").write_text('SECRET_SSH_HOST="secretuser@203.0.113.42"\n', encoding="utf-8")
+            cfg_file = priv_dir / "media.local.json"
+            cfg = json.loads(json.dumps(self.example))
+            cfg["ssh"]["target"] = "${SECRET_SSH_HOST}"
+            cfg["ssh"]["remote_app_dir"] = "/srv/private_apps/vn_app"
+            cfg["ssh"]["identity_file"] = "/home/secretuser/.ssh/id_ed25519"
+            cfg_file.write_text(json.dumps(cfg), encoding="utf-8")
+
+            with mock.patch.dict(os.environ, {"XHS_MEDIA_CONFIG": str(cfg_file)}):
+                loaded_path, loaded_cfg, secrets = mg.load_private_config()
+                self.assertEqual(loaded_path, cfg_file.resolve())
+                self.assertEqual(loaded_cfg["ssh"]["target"], "secretuser@203.0.113.42")
+
+                fake = _FakeTransport({}, {})
+                doc = mg.run_doctor(loaded_cfg, loaded_path, secrets, transport=fake)
+                dumped = json.dumps(doc, ensure_ascii=False)
+                for secret in ("203.0.113.42", "secretuser", "/srv/private_apps/vn_app", "id_ed25519"):
+                    self.assertNotIn(secret, dumped)
+
+                redacted = mg.redact_text("connect secretuser@203.0.113.42 failed at /srv/private_apps/vn_app", secrets)
+                self.assertNotIn("203.0.113.42", redacted)
+                self.assertNotIn("secretuser", redacted)
+                self.assertNotIn("/srv/private_apps/vn_app", redacted)
+
+    def test_workflow_patchers_and_multiple_of_32_enforcement(self):
+        with self.assertRaises(mg.MediaGenError):
+            mg.patch_t2i_workflow(self.t2i_wf, prompt="hi", width=850, height=1536, prefix="bg/a",
+                                  spec=self.example["image"]["t2i"])
+        patched_t2i = mg.patch_t2i_workflow(
+            self.t2i_wf, prompt="rainy night", width=864, height=1536, prefix="bg/rain",
+            spec=self.example["image"]["t2i"],
+        )["prompt"]
+        self.assertEqual(patched_t2i["4"]["inputs"]["text"], "rainy night")
+        self.assertEqual(patched_t2i["6"]["inputs"]["width"], 864)
+        self.assertEqual(patched_t2i["9"]["inputs"]["filename_prefix"], "bg/rain")
+
+        patched_edit = mg.patch_edit_workflow(
+            self.edit_wf, prompt="In <ref_image_0>, angry.", ref_name="hero.png",
+            width=1024, height=1024, prefix="diff/angry", spec=self.example["image"]["edit"],
+        )["prompt"]
+        self.assertEqual(patched_edit["49"]["inputs"]["prompt"], "In <ref_image_0>, angry.")
+        self.assertEqual(patched_edit["54"]["inputs"]["image"], "hero.png")
+
+        pure_t2v = mg.patch_video_workflow(
+            self.video_wf, prompt="rooftop", width=480, height=864, length=56,
+            prefix="cg/test", spec=self.example["video"]["t2v"],
+        )["prompt"]
+        self.assertNotIn("15", pure_t2v)
+        self.assertNotIn("first_frame", pure_t2v["5"]["inputs"])
+
+        i2v = mg.patch_video_workflow(
+            self.video_wf, prompt="rooftop", width=768, height=1344, length=124,
+            prefix="cg/i2v", spec=self.example["video"]["t2v"], first_frame_name="frame.png",
+        )["prompt"]
+        self.assertEqual(i2v["15"], {"class_type": "LoadImage", "inputs": {"image": "frame.png"}})
+        self.assertEqual(i2v["5"]["inputs"]["first_frame"], ["15", 0])
+        self.assertEqual(i2v["5"]["inputs"]["length"], 124)
+
+    def test_extract_output_file_across_history_formats(self):
+        self.assertIsNone(mg.extract_output_file({}, "abc"))
+        with self.assertRaises(mg.MediaGenError):
+            mg.extract_output_file({"abc": {"status": {"status_str": "error"}}}, "abc")
+        img_hist = {"abc": {"status": {"completed": True}, "outputs": {
+            "9": {"images": [{"filename": "a.png", "subfolder": "bg", "type": "output"}]}
+        }}}
+        self.assertEqual(mg.extract_output_file(img_hist, "abc", media_kind="image"), ("a.png", "bg", "output"))
+        vid_hist = {"abc": {"status": {"completed": True}, "outputs": {
+            "14": {"gifs": [{"filename": "c.mp4", "subfolder": "cg", "type": "output"}]}
+        }}}
+        self.assertEqual(mg.extract_output_file(vid_hist, "abc", media_kind="video"), ("c.mp4", "cg", "output"))
+
+    def test_end_to_end_mocked_t2i_edit_video_and_overwrite_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref = root / "ref.png"
+            ref.write_bytes(b"PNG_REF")
+            fake = _FakeTransport(
+                workflows={
+                    "workflows/flux3_klein_t2i.json": self.t2i_wf,
+                    "workflows/flux3_klein_edit_expression.json": self.edit_wf,
+                    "workflows/h3_t2v.json": self.video_wf,
+                },
+                outputs={"image": b"PNG_OUT", "video": b"MP4_OUT"},
+            )
+            out_img = root / "out.png"
+            r1 = mg.run_t2i(self.example, root / "m.json", [], prompt="night", output=out_img, transport=fake)
+            self.assertEqual(r1["size"], [864, 1536])
+            self.assertEqual(out_img.read_bytes(), b"PNG_OUT")
+            with self.assertRaises(mg.MediaGenError):
+                mg.run_t2i(self.example, root / "m.json", [], prompt="night", output=out_img, transport=fake)
+
+            out_edit = root / "edit.png"
+            r2 = mg.run_edit(self.example, root / "m.json", [], ref_image=ref, prompt="In <ref_image_0>, smile", output=out_edit, transport=fake)
+            self.assertEqual(r2["kind"], "edit")
+            self.assertEqual(out_edit.read_bytes(), b"PNG_OUT")
+
+            out_vid = root / "cg.mp4"
+            r3 = mg.run_video(
+                self.example, root / "m.json", [], prompt="anime rain", output=out_vid,
+                first_frame=ref, preset="final", transport=fake,
+            )
+            self.assertEqual(r3["kind"], "i2v")
+            self.assertEqual(r3["size"], [768, 1344])
+            self.assertEqual(r3["length"], 124)
+            self.assertEqual(out_vid.read_bytes(), b"MP4_OUT")
+
+
+if __name__ == "__main__":
+    unittest.main()

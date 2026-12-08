@@ -1,0 +1,110 @@
+{
+  "sop_mode": "double_be_rewrite",
+  "lang": "zh",
+  "theme": "noir_cinema",
+  "accent": "#d4b88c",
+  "comment_seed": "我是真没想到选硬刚也会翻车……如果是你，这一秒打算输入什么指令破局？",
+  "music": "assets/bgm.mp3",
+  "segments": [
+    {
+      "scene": 1,
+      "stage": "hook",
+      "purpose": "0-8s 强钩子开场：零片头零Logo，1句话交代绝境与二选一死局",
+      "seconds": 8.0,
+      "music": 0.9,
+      "shots": [
+        {
+          "at": 0.0,
+          "image": "assets/01_hook.jpg",
+          "headline": "POV：凌晨两点被反派堵在急诊室",
+          "context_hook": "顺从会背锅，硬刚会连累唯一信你的人",
+          "caption": "subtitle",
+          "camera": [[0.5, 0.35, 1.0], [0.5, 0.35, 1.12]]
+        }
+      ]
+    },
+    {
+      "scene": 2,
+      "stage": "be1",
+      "purpose": "8-16s 示范 BE1（憋屈翻车）：选看似稳妥的选项A，光速被卖",
+      "seconds": 8.0,
+      "music": 0.95,
+      "effects": [{"path": "assets/sfx_impact.wav", "at": 3.5, "gain": 0.85}],
+      "shots": [
+        {
+          "at": 0.0,
+          "image": "assets/02_be1.jpg",
+          "transition": "flash_white",
+          "context_hook": "你以为签字退一步就能活？",
+          "headline": "选 A：默默签下保密协议",
+          "stamp": {"badge": "BAD END 01", "title": "结局 1：草率顶罪", "tone": "crimson"},
+          "caption": "subtitle",
+          "camera": [[0.5, 0.4, 1.02], [0.5, 0.4, 1.14]]
+        }
+      ]
+    },
+    {
+      "scene": 3,
+      "stage": "be2",
+      "purpose": "16-26s 倒带示范 BE2（虐心意难平）：改选硬刚却触发更惨代价",
+      "seconds": 10.0,
+      "music": 1.0,
+      "effects": [
+        {"path": "assets/sfx_rewind.wav", "at": 0.0, "gain": 0.9},
+        {"path": "assets/sfx_impact.wav", "at": 5.5, "gain": 0.85}
+      ],
+      "shots": [
+        {
+          "at": 0.0,
+          "image": "assets/03_be2.jpg",
+          "transition": "rewind",
+          "rewind_label": "不服，重来！",
+          "context_hook": "改选硬刚，却害他替你留在了门外",
+          "headline": "选 B：当面揭穿真相",
+          "stamp": {"badge": "BAD END 02", "title": "结局 2：挚友替罪", "tone": "crimson"},
+          "caption": "subtitle",
+          "camera": [[0.5, 0.35, 1.05], [0.5, 0.3, 1.18]]
+        }
+      ]
+    },
+    {
+      "scene": 4,
+      "stage": "rewrite",
+      "purpose": "26-36s 第26秒后亮出 if_line 实时改写输入框，只演前3秒反转起势",
+      "seconds": 10.0,
+      "music": 1.0,
+      "effects": [{"path": "assets/sfx_typing.wav", "at": 0.4, "gain": 0.8}],
+      "shots": [
+        {
+          "at": 0.0,
+          "image": "assets/04_rewrite.jpg",
+          "transition": "flash_white",
+          "rewrite_box": {
+            "brand": "if_line · 实时改写",
+            "prompt": "假装签字拖住三秒，反手把内线免提按到院长室！",
+            "status": "AI 实时改写中…"
+          },
+          "caption": "subtitle",
+          "camera": [[0.5, 0.4, 1.0], [0.5, 0.38, 1.08]]
+        }
+      ]
+    },
+    {
+      "scene": 5,
+      "stage": "cta",
+      "purpose": "36-43s 反转定格留白收口，导流评论区与落地页",
+      "seconds": 7.0,
+      "music": 0.95,
+      "shots": [
+        {
+          "at": 0.0,
+          "image": "assets/05_cta.jpg",
+          "headline": "两个结局都太憋屈？",
+          "context_hook": "来 if_line 写下你的一句话，实时生成专属结局",
+          "caption": "subtitle",
+          "camera": [[0.5, 0.35, 1.04], [0.5, 0.35, 1.12]]
+        }
+      ]
+    }
+  ]
+}

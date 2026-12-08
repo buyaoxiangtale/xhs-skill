@@ -110,7 +110,12 @@ def read_config(path):
     config = json.loads(path.read_text(encoding="utf-8-sig"))
     fields(config, {"version", "work_title", "chapter_tag", "font", "output_dir",
                     "background", "portraits", "style", "text_overflow", "post", "images",
-                    "editorial_brief", "number_notes", "renderer", "theme"}, "配置")
+                    "editorial_brief", "number_notes", "renderer", "theme",
+                    "sop_mode", "comment_seed"}, "配置")
+    if "sop_mode" in config and config["sop_mode"] not in {"double_be_rewrite"}:
+        raise ConfigError("sop_mode 仅支持 double_be_rewrite")
+    if "comment_seed" in config:
+        text_value(config["comment_seed"], "comment_seed", multiline=True)
     if type(config.get("version")) is not int or config["version"] != 1:
         raise ConfigError("version 必须为 1")
     text_value(config.get("work_title"), "work_title")
@@ -410,6 +415,8 @@ CARD_ALLOWED_FIELDS = {
     "sprites", "panels", "title", "subtitle", "kicker", "context_hook",
     "speaker", "text", "tags", "summary", "prompt", "choices", "footer",
     "frame", "title_position", "grain", "grade", "shade", "source", "art_text", "show_tag",
+    "selected_choice", "rewind_label", "stamp_badge", "stamp_title", "stamp_position",
+    "rewrite_prompt", "status_label", "brand_label", "teaser_note",
 }
 
 
@@ -532,7 +539,7 @@ def preview_image(frames):
     return sheet
 
 
-def review_markdown(post, records, warnings, review):
+def review_markdown(post, records, warnings, review, *, sop_mode=None, comment_seed=None):
     fence = "`" * max(3, max((len(part) for part in re.findall(r"`+", post["note"])), default=0) + 1)
     platform = {"xiaohongshu": "小红书", "xiaoheihe": "小黑盒"}[post["platform"]]
     lines = ["# 发布审核单", "", "**人话摘要**　先看封面和连续内页，再核对下面的完整文案。选定账号并明确同意这一版后，才可以发布。", "",
@@ -543,6 +550,19 @@ def review_markdown(post, records, warnings, review):
         lines.append(f"- [{label}]({item['path']})")
     lines += ["", "## 标题", "", post["title"], "", "## 正文全文", "", fence + "text", post["note"], fence,
               "", "## 话题", "", "  ".join("#" + tag.lstrip("#") for tag in post["tags"]) or "无"]
+    if comment_seed:
+        lines += ["", "## 评论区冷启动置顶话术", "", comment_seed]
+    if sop_mode == "double_be_rewrite":
+        lines += [
+            "", "## 双坏结局 + 实时改写 SOP 必查清单", "",
+            "- [ ] 封面/首屏无片头、无 Logo，第一眼看懂绝境与二选一死局",
+            "- [ ] BE 1（憋屈/被耍）与 BE 2（虐心/意难平）情绪递进清晰，未重复同一种死法",
+            "- [ ] 倒带回溯标记明确，`if_line` 实时改写指令在手机端清晰可读",
+            "- [ ] 改写新结局只演反转起势留白，未剧透完整爽点",
+            "- [ ] 核心字幕与输入框避开平台底部/右侧 UI 遮挡区",
+            "- [ ] 主页/评论区导流链接已实测可 3 秒直达视频同款抉择节点且游客免登录可体验",
+            "- [ ] 评论区已备好置顶互动话术（引导「如果是你怎么写」）",
+        ]
     if review["issues"]:
         lines += ["", "## 交给发布工具前须处理", ""]
         lines += [f"- {issue}" for issue in review["issues"]]
@@ -570,6 +590,13 @@ def compose(config_path, *, output=None, validate_only=False):
         from vn_editorial import read_editorial
         read_editorial(config, base)
     frames = render_all(config, base, style, font_path, warnings)
+    sop_mode = config.get("sop_mode")
+    if sop_mode == "double_be_rewrite":
+        layouts = [meta.get("layout") for _, meta in frames]
+        if layouts.count("bad_end") < 2:
+            warnings.append("double_be_rewrite 模式建议至少包含 2 张 bad_end 卡（BE 1 憋屈 + BE 2 意难平）。")
+        if "rewrite_demo" not in layouts:
+            warnings.append("double_be_rewrite 模式建议包含 1 张 rewrite_demo 实时改写演示卡。")
     warnings = list(dict.fromkeys(warnings))
     artifacts, records = {}, []
     for index, (image, meta) in enumerate(frames, 1):
@@ -584,7 +611,10 @@ def compose(config_path, *, output=None, validate_only=False):
         return {"image_count": len(records), "warnings": warnings, "copy_review": review, "bundle_id": bundle_id}
     artifacts["post.json"] = json_bytes(post)
     artifacts["preview.jpg"] = encoded_image(preview_image(frames), "JPEG")
-    artifacts["发布审核单.md"] = review_markdown(post, records, warnings, review)
+    artifacts["发布审核单.md"] = review_markdown(
+        post, records, warnings, review,
+        sop_mode=sop_mode, comment_seed=config.get("comment_seed"),
+    )
     manifest = {**payload, "bundle_id": bundle_id, "status": "awaiting_user_review",
                 "warnings": warnings, "files": {name: sha256(data) for name, data in artifacts.items()}}
     # Finish all validation/rendering before creating an output directory.

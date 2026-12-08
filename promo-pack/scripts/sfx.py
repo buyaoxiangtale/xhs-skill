@@ -156,6 +156,56 @@ def sfx_drum(out_dir: Path) -> Path:
     return _sine(out_dir / "sfx_drum.wav", 72, 0.6, vol=0.55)
 
 
+def sfx_rewind(out_dir: Path) -> Path:
+    """磁带倒带音效：0.45s 频率上扫 + 轻噪点脉冲。"""
+    out = out_dir / "sfx_rewind.wav"
+    run_checked([
+        "-f", "lavfi", "-i", "aevalsrc=0.32*sin(2*PI*(320+1800*t)*t)*exp(-3*t):s=48000:d=0.45",
+        "-f", "lavfi", "-i", "anoisesrc=color=white:amplitude=0.14:r=48000:d=0.45",
+        "-filter_complex",
+        "[1:a]bandpass=f=2400:w=1800,afade=t=in:st=0:d=0.05,afade=t=out:st=0.25:d=0.20[n];"
+        "[0:a][n]amix=inputs=2:duration=shortest:normalize=0,afade=t=out:st=0.35:d=0.10[a]",
+        "-map", "[a]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out),
+    ], what="合成倒带音效")
+    return out
+
+
+def sfx_impact(out_dir: Path) -> Path:
+    """坏结局盖章冲击音效：0.35s 重低音撞击 + 高频清脆点击。"""
+    out = out_dir / "sfx_impact.wav"
+    run_checked([
+        "-f", "lavfi", "-i", "sine=frequency=54:duration=0.35",
+        "-f", "lavfi", "-i", "anoisesrc=color=white:amplitude=0.35:r=48000:d=0.08",
+        "-filter_complex",
+        "[0:a]volume=0.85,afade=t=out:st=0.04:d=0.31[b];"
+        "[1:a]highpass=f=1200,afade=t=out:st=0.01:d=0.07[c];"
+        "[b][c]amix=inputs=2:duration=longest:normalize=0[a]",
+        "-map", "[a]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out),
+    ], what="合成盖章冲击音效")
+    return out
+
+
+def sfx_typing(out_dir: Path, seconds: float = 1.4) -> Path:
+    """实时改写键盘打字声：多段清脆机械按键节奏错落叠加。"""
+    out = out_dir / "sfx_typing.wav"
+    offsets_ms = [0, 110, 215, 340, 445, 560, 690, 795, 910, 1030, 1140, 1260]
+    delays = [ms for ms in offsets_ms if ms / 1000.0 < seconds - 0.05] or [0]
+    inputs: list[str] = []
+    filters: list[str] = []
+    labels: list[str] = []
+    for i, ms in enumerate(delays):
+        freq = 1950 + (i % 4) * 280
+        inputs += ["-f", "lavfi", "-i", f"sine=frequency={freq}:duration=0.045"]
+        filters.append(f"[{i}:a]volume=0.42,afade=t=out:st=0.005:d=0.04,adelay={ms}|{ms}[k{i}]")
+        labels.append(f"[k{i}]")
+    fc = ";".join(filters) + ";" + "".join(labels) + f"amix=inputs={len(delays)}:duration=longest:normalize=0,apad=pad_dur=0.1[a]"
+    run_checked([
+        *inputs, "-filter_complex", fc, "-map", "[a]",
+        "-t", f"{seconds:.2f}", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out),
+    ], what="合成键盘打字音效")
+    return out
+
+
 def silence(out: Path, seconds: float) -> Path:
     run(["-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo",
          "-t", f"{seconds:.3f}", "-c:a", "pcm_s16le", str(out)])

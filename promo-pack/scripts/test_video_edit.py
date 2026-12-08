@@ -6,7 +6,8 @@ import unittest
 from PIL import Image
 
 from promo_pack import plan_shots
-from video_edit import camera_frame, cut_frames, read_edit, timing
+import sfx
+from video_edit import camera_frame, cut_frames, read_edit, timing, validate_double_be_sop
 
 
 class VideoEditTests(unittest.TestCase):
@@ -56,4 +57,57 @@ class VideoEditTests(unittest.TestCase):
         near = camera_frame(photo, [.1,.5,2], [.9,.5,2], 1)
         self.assertEqual(near.size, photo.size)
         self.assertEqual(near.getpixel((20,40)), (0,51,255))
+
+    def test_double_be_sop_validation_and_sfx(self):
+        sop_data = {
+            "sop_mode": "double_be_rewrite",
+            "lang": "zh",
+            "comment_seed": "如果是你，你会怎么写结局？",
+            "segments": [
+                {"stage": "hook", "purpose": "开场危机", "seconds": 8.0,
+                 "shots": [{"at": 0, "image": "clue.png", "headline": "POV：凌晨急诊室死局", "caption": "none"}]},
+                {"stage": "be1", "purpose": "BE1憋屈", "seconds": 8.0,
+                 "shots": [{"at": 0, "image": "clue.png", "transition": "flash_white",
+                            "stamp": {"badge": "BAD END 01", "title": "结局一：草率顶罪"}, "caption": "none"}]},
+                {"stage": "be2", "purpose": "BE2意难平", "seconds": 10.0,
+                 "shots": [{"at": 0, "image": "clue.png", "transition": "rewind", "rewind_label": "不服，重来！",
+                            "stamp": {"badge": "BAD END 02", "title": "结局二：挚友替罪"}, "caption": "none"}]},
+                {"stage": "rewrite", "purpose": "26s后实时改写", "seconds": 10.0,
+                 "shots": [{"at": 0, "image": "clue.png", "transition": "flash_white",
+                            "rewrite_box": {"brand": "if_line · 实时改写", "prompt": "直接按响院长室免提！"}, "caption": "none"}]},
+                {"stage": "cta", "purpose": "留白导流", "seconds": 6.0,
+                 "shots": [{"at": 0, "image": "clue.png", "headline": "来写你的结局", "caption": "none"}]},
+            ],
+        }
+        self.edit.write_text(json.dumps(sop_data, ensure_ascii=False), "utf-8")
+        parsed = read_edit(self.edit, self.pack)
+        self.assertEqual(parsed["sop_mode"], "double_be_rewrite")
+        counts = timing(parsed["edit_segments"], 30, 60)
+        report = validate_double_be_sop(parsed["edit_segments"], counts, 30)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["metrics"]["total_seconds"], 42.0)
+        self.assertEqual(report["metrics"]["rewrite_start_seconds"], 26.0)
+        self.assertEqual(report["metrics"]["be_count"], 2)
+
+        # Violation: product reveal too early (<20s) + brand in first 3s
+        bad = json.loads(json.dumps(sop_data))
+        bad["segments"][0]["shots"][0]["headline"] = "if_line 功能介绍"
+        bad["segments"][3]["seconds"] = 4.0
+        bad["segments"][1]["seconds"] = 4.0
+        bad["segments"][2]["seconds"] = 4.0
+        self.edit.write_text(json.dumps(bad, ensure_ascii=False), "utf-8")
+        bad_parsed = read_edit(self.edit, self.pack)
+        bad_counts = timing(bad_parsed["edit_segments"], 30, 60)
+        bad_report = validate_double_be_sop(bad_parsed["edit_segments"], bad_counts, 30)
+        self.assertFalse(bad_report["ok"])
+        self.assertGreaterEqual(len(bad_report["errors"]), 2)
+
+        try:
+            sfx.find_ffmpeg()
+        except RuntimeError:
+            return
+        for fn in (sfx.sfx_rewind, sfx.sfx_impact, sfx.sfx_typing):
+            wav = fn(self.dir)
+            self.assertTrue(wav.is_file())
+            self.assertGreater(sfx.audio_duration(str(wav)), 0.2)
 

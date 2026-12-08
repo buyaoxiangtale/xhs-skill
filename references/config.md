@@ -10,6 +10,8 @@
 | `work_title` | 必填，作品名。VN 场景默认绘入角标，可逐页关闭 |
 | `renderer` | 可选，`pillow` / `html` / `auto`。指定 `theme`、`card`、`layout` 或 `context_hook` 时自动启用 `html`；旧配置默认 `pillow` |
 | `theme` | 可选，审美主题 ID（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）或覆盖对象 |
+| `sop_mode` | 可选，填 `"double_be_rewrite"` 开启双坏结局 + 实时改写冷启动 SOP 检查与 8 项必查清单 |
+| `comment_seed` | 可选，冷启动置顶评论区话术，将一并输出至 `发布审核单.md` |
 | `editorial_brief` | 作品介绍模式填工作目录中已写好的理解稿路径。纯素材整理兼容旧配置。 |
 | `chapter_tag` | 可选，情景/章节说明；过宽时报错，不裁掉文字 |
 | `font` | 可选，本地中文字体路径；省略时探测鸿蒙黑体、思源黑体/宋体、微软雅黑、Noto CJK 或苹方 |
@@ -110,6 +112,8 @@
 - `split_dialogue`：斜切双人对手戏分屏。`panels` 为长度 2 的数组，每项含 `image`/`background`、`sprite`（可选角色名）、`centering`、`label`；底部可配 `speaker` + `text`，顶部可配 `context_hook`。
 - `editorial_still`：质感剧照卡。`frame` 支持 `full`、`polaroid`、`letterbox`、`magazine_inset`；可配 `title`、`subtitle`、`context_hook`、`text`。
 - `choice_ending`：P6 分支互动收尾。支持 `prompt`、`choices`（字符串或 `{"label","text"}` 数组）、`footer`、`kicker`。
+- `bad_end`：坏结局盖章卡（用于 `double_be_rewrite` 模式）。必填 `stamp_title`；支持 `stamp_badge`（默认 `BAD END`）、`stamp_position`（`bottom` / `center` / `top_right`）、`rewind_label`（如 `不服，重来！`）、`selected_choice`、`context_hook`、`speaker`、`text`、`sprites`。
+- `rewrite_demo`：`if_line` 实时改写演示卡。必填 `rewrite_prompt`；支持 `brand_label`（默认 `if_line · 实时改写`）、`status_label`（默认 `AI 实时改写中…`）、`teaser_note`、`context_hook`、`speaker`、`text`、`sprites`。
 
 所有 `card` 项渲染出的文字都会自动写入 `printed_text` 进入文案与数字预检。
 

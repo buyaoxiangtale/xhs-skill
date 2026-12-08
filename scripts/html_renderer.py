@@ -24,6 +24,8 @@ CARD_LAYOUTS = {
     "split_dialogue",
     "editorial_still",
     "choice_ending",
+    "bad_end",
+    "rewrite_demo",
 }
 SCENE_LAYOUTS = {"cinema_scene", "classic_vn"}
 IMAGE_LAYOUTS = {"poster_cover", "editorial_still"}
@@ -1016,6 +1018,250 @@ def _choice_ending_html(
     return _wrap_html_doc(theme, extra_css, body)
 
 
+def _bad_end_html(
+    *,
+    theme: dict[str, Any],
+    bg_path: Path | None,
+    fit: str,
+    matte: str | None,
+    centering: list[float] | None,
+    sprites_html: str,
+    rewind_label: str,
+    context_hook: str,
+    selected_choice: str,
+    stamp_badge: str,
+    stamp_title: str,
+    stamp_position: str,
+    speaker: str,
+    speaker_color: str | None,
+    dialogue_text: str,
+) -> str:
+    pos = stamp_position if stamp_position in {"bottom", "center", "top_right"} else "bottom"
+    accent = _rgba_css(speaker_color, theme["accent"]) if speaker_color else theme["accent"]
+    stamp_pos_css = {
+        "bottom": "left: 64px; right: 64px; bottom: 268px; display: flex; justify-content: flex-start;",
+        "center": "left: 64px; right: 64px; top: 44%; transform: translateY(-50%); display: flex; justify-content: center;",
+        "top_right": "top: 170px; right: 56px; display: flex; justify-content: flex-end;",
+    }[pos]
+    extra_css = f"""
+    .be-crimson-wash {{
+      position: absolute; inset: 0; z-index: 10; pointer-events: none;
+      background: radial-gradient(circle at 50% 44%, rgba(92, 10, 18, 0.08) 28%, rgba(74, 6, 14, 0.42) 100%);
+    }}
+    .be-top-stack {{
+      position: absolute; top: 52px; left: 56px; right: 56px; z-index: 40;
+      display: flex; flex-direction: column; gap: 16px; align-items: flex-start;
+    }}
+    .be-rewind-pill {{
+      display: inline-flex; align-items: center; gap: 12px;
+      padding: 10px 22px; border-radius: 999px;
+      background: rgba(18, 12, 16, 0.80);
+      border: 1px solid rgba(255, 168, 168, 0.38);
+      color: #ffd6d6; font-size: 27px; font-weight: 600; letter-spacing: 0.08em;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.42);
+    }}
+    .be-choice-chip {{
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 9px 18px; border-radius: 8px;
+      background: rgba(10, 14, 22, 0.72);
+      border: 1px solid {theme['hairline']};
+      font-size: 25px; color: {theme['ink_muted']};
+    }}
+    .be-stamp-anchor {{
+      position: absolute; z-index: 42; pointer-events: none;
+      {stamp_pos_css}
+    }}
+    .be-stamp {{
+      display: inline-flex; flex-direction: column; gap: 6px;
+      padding: 18px 34px;
+      border: 4px solid #e14b4b;
+      border-radius: 10px;
+      background: rgba(20, 6, 10, 0.84);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56), inset 0 0 0 2px rgba(255, 198, 198, 0.24);
+      transform: rotate(-6.2deg);
+    }}
+    .be-stamp-badge {{
+      font-size: 22px; font-weight: 700; letter-spacing: 0.22em;
+      color: #ff9c9c; text-transform: uppercase;
+    }}
+    .be-stamp-title {{
+      font-family: {theme['css_display_font']};
+      font-size: 48px; font-weight: 700; line-height: 1.22;
+      color: #fff3f0; letter-spacing: 0.06em;
+      text-shadow: 0 4px 16px rgba(0,0,0,0.62);
+    }}
+    .be-sub-wrap {{
+      position: absolute; left: 64px; right: 64px; bottom: 64px; z-index: 40;
+      display: flex; flex-direction: column; gap: 14px;
+    }}
+    .be-speaker {{
+      display: inline-flex; align-items: center; gap: 12px;
+      font-size: 31px; font-weight: 600; color: {accent}; letter-spacing: 0.1em;
+    }}
+    .be-dialogue {{
+      font-size: 38px; line-height: 1.60; font-weight: 500; color: #faf7f2;
+      text-shadow: 0 3px 16px rgba(0,0,0,0.84);
+    }}
+    """
+    top_items: list[str] = []
+    if rewind_label:
+        top_items.append(f'<div class="be-rewind-pill"><span>⏪</span><span>{_esc(rewind_label)}</span></div>')
+    if context_hook:
+        top_items.append(
+            f'<div class="context-hook-pill"><span class="context-hook-bar"></span>'
+            f'<span class="context-hook-text">{_esc(context_hook)}</span></div>'
+        )
+    if selected_choice:
+        top_items.append(f'<div class="be-choice-chip">已选：{_esc(selected_choice)}</div>')
+    top_html = f'<div class="scrim-top"></div><div class="be-top-stack">{"".join(top_items)}</div>' if top_items else ""
+
+    stamp_html = (
+        f'<div class="be-stamp-anchor"><div class="be-stamp">'
+        f'<div class="be-stamp-badge">{_esc(stamp_badge or "BAD END")}</div>'
+        f'<div class="be-stamp-title">{_esc(stamp_title)}</div>'
+        f'</div></div>'
+    )
+    sub_html = ""
+    if dialogue_text:
+        sp_html = (
+            f'<div class="be-speaker"><span class="work-tag-dot" style="background:{accent};"></span>'
+            f'<span>{_esc(speaker)}</span></div>'
+            if speaker and speaker != "旁白"
+            else ""
+        )
+        sub_html = (
+            f'<div class="scrim-bottom"></div>'
+            f'<div class="be-sub-wrap">{sp_html}<div class="be-dialogue">{_esc(dialogue_text)}</div></div>'
+        )
+    body = f"""
+    {_bg_html(bg_path, fit, centering, matte)}
+    <div class="sprite-layer">{sprites_html}</div>
+    <div class="be-crimson-wash"></div>
+    {top_html}
+    {stamp_html}
+    {sub_html}
+    """
+    return _wrap_html_doc(theme, extra_css, body)
+
+
+def _rewrite_demo_html(
+    *,
+    theme: dict[str, Any],
+    bg_path: Path | None,
+    fit: str,
+    matte: str | None,
+    centering: list[float] | None,
+    sprites_html: str,
+    context_hook: str,
+    brand_label: str,
+    status_label: str,
+    rewrite_prompt: str,
+    speaker: str,
+    speaker_color: str | None,
+    dialogue_text: str,
+    teaser_note: str,
+) -> str:
+    accent = _rgba_css(speaker_color, theme["accent"]) if speaker_color else theme["accent"]
+    extra_css = f"""
+    .rw-veil {{
+      position: absolute; inset: 0; z-index: 11; pointer-events: none;
+      background: linear-gradient(180deg, rgba(8,10,16,0.34) 0%, rgba(8,10,16,0.22) 40%, rgba(8,10,16,0.88) 100%);
+    }}
+    .rw-card {{
+      position: absolute; left: 56px; right: 56px; bottom: 300px; z-index: 40;
+      padding: 28px 34px 32px;
+      border-radius: {theme['card_radius']};
+      background: rgba(14, 18, 28, 0.80);
+      backdrop-filter: blur(22px) saturate(1.25); -webkit-backdrop-filter: blur(22px) saturate(1.25);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      display: flex; flex-direction: column; gap: 18px;
+    }}
+    .rw-header {{
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+    }}
+    .rw-brand {{
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 7px 16px; border-radius: 999px;
+      background: {theme['accent_soft']}; border: 1px solid {theme['hairline']};
+      color: {theme['accent']}; font-size: 24px; font-weight: 700; letter-spacing: 0.08em;
+    }}
+    .rw-status {{
+      display: inline-flex; align-items: center; gap: 10px;
+      font-size: 24px; color: {theme['ink_muted']}; letter-spacing: 0.04em;
+    }}
+    .rw-status-dot {{
+      width: 10px; height: 10px; border-radius: 50%; background: #5eead4;
+      box-shadow: 0 0 12px #5eead4;
+    }}
+    .rw-input-box {{
+      padding: 22px 24px; border-radius: 12px;
+      background: rgba(8, 10, 16, 0.72);
+      border: 1px solid {theme['accent']};
+      display: flex; align-items: center; gap: 12px;
+    }}
+    .rw-prompt {{
+      font-size: 34px; line-height: 1.48; font-weight: 500; color: #ffffff;
+      flex: 1;
+    }}
+    .rw-cursor {{
+      width: 4px; height: 38px; border-radius: 2px; background: {theme['accent']}; flex: 0 0 4px;
+    }}
+    .rw-teaser-wrap {{
+      position: absolute; left: 64px; right: 64px; bottom: 64px; z-index: 40;
+      display: flex; flex-direction: column; gap: 12px;
+    }}
+    .rw-speaker {{
+      display: inline-flex; align-items: center; gap: 12px;
+      font-size: 30px; font-weight: 600; color: {accent}; letter-spacing: 0.1em;
+    }}
+    .rw-dialogue {{
+      font-size: 36px; line-height: 1.56; color: #faf7f2; font-weight: 500;
+      text-shadow: 0 3px 16px rgba(0,0,0,0.85);
+    }}
+    .rw-note {{
+      font-size: 24px; color: {theme['accent']}; letter-spacing: 0.08em;
+    }}
+    """
+    hook_html = (
+        f'<div class="scrim-top"></div><div class="context-hook-wrap">'
+        f'<div class="context-hook-pill"><span class="context-hook-bar"></span>'
+        f'<span class="context-hook-text">{_esc(context_hook)}</span></div></div>'
+        if context_hook
+        else ""
+    )
+    teaser_parts: list[str] = []
+    if dialogue_text:
+        if speaker and speaker != "旁白":
+            teaser_parts.append(
+                f'<div class="rw-speaker"><span class="work-tag-dot" style="background:{accent};"></span>'
+                f'<span>{_esc(speaker)}</span></div>'
+            )
+        teaser_parts.append(f'<div class="rw-dialogue">{_esc(dialogue_text)}</div>')
+    if teaser_note:
+        teaser_parts.append(f'<div class="rw-note">{_esc(teaser_note)}</div>')
+    teaser_html = f'<div class="rw-teaser-wrap">{"".join(teaser_parts)}</div>' if teaser_parts else ""
+
+    body = f"""
+    {_bg_html(bg_path, fit, centering, matte)}
+    <div class="sprite-layer">{sprites_html}</div>
+    <div class="rw-veil"></div>
+    {hook_html}
+    <div class="rw-card">
+      <div class="rw-header">
+        <div class="rw-brand">{_esc(brand_label or 'if_line · 实时改写')}</div>
+        <div class="rw-status"><span class="rw-status-dot"></span><span>{_esc(status_label or 'AI 实时改写中…')}</span></div>
+      </div>
+      <div class="rw-input-box">
+        <div class="rw-prompt">{_esc(rewrite_prompt)}</div>
+        <div class="rw-cursor"></div>
+      </div>
+    </div>
+    {teaser_html}
+    """
+    return _wrap_html_doc(theme, extra_css, body)
+
+
 class HtmlRenderer:
     """Reusable Chromium HTML->PNG renderer for a full carousel batch."""
 
@@ -1444,6 +1690,99 @@ def build_item_specs(
                 work_tag=work_tag,
             )
             printed = list(filter(None, [kicker, context_hook, title, subtitle, speaker if speaker != "旁白" else "", text, work_tag]))
+        elif layout == "bad_end":
+            stamp_title = item.get("stamp_title", "")
+            if not stamp_title:
+                raise ValueError(f"images[{input_index}] bad_end 必须提供 stamp_title")
+            stamp_badge = item.get("stamp_badge", "BAD END")
+            rewind_label = item.get("rewind_label", "")
+            selected_choice = item.get("selected_choice", "")
+            sprites_html, counter = _sprite_layers_html(
+                sprites_spec,
+                speaker=speaker,
+                portraits=portraits,
+                style=style,
+                temp_dir=temp_dir,
+                counter_start=counter,
+                feather=True,
+            )
+            html_doc = _bad_end_html(
+                theme=theme,
+                bg_path=bg_path,
+                fit=item.get("fit", "cover"),
+                matte=item.get("matte"),
+                centering=item.get("centering"),
+                sprites_html=sprites_html,
+                rewind_label=rewind_label,
+                context_hook=context_hook,
+                selected_choice=selected_choice,
+                stamp_badge=stamp_badge,
+                stamp_title=stamp_title,
+                stamp_position=item.get("stamp_position", "bottom"),
+                speaker=speaker,
+                speaker_color=style.get("name_colors", {}).get(speaker),
+                dialogue_text=text,
+            )
+            printed = list(
+                filter(
+                    None,
+                    [
+                        rewind_label,
+                        context_hook,
+                        selected_choice,
+                        stamp_badge,
+                        stamp_title,
+                        speaker if speaker != "旁白" else "",
+                        text,
+                    ],
+                )
+            )
+        elif layout == "rewrite_demo":
+            rewrite_prompt = item.get("rewrite_prompt", "")
+            if not rewrite_prompt:
+                raise ValueError(f"images[{input_index}] rewrite_demo 必须提供 rewrite_prompt")
+            brand_label = item.get("brand_label", "if_line · 实时改写")
+            status_label = item.get("status_label", "AI 实时改写中…")
+            teaser_note = item.get("teaser_note", "")
+            sprites_html, counter = _sprite_layers_html(
+                sprites_spec,
+                speaker=speaker,
+                portraits=portraits,
+                style=style,
+                temp_dir=temp_dir,
+                counter_start=counter,
+                feather=True,
+            )
+            html_doc = _rewrite_demo_html(
+                theme=theme,
+                bg_path=bg_path,
+                fit=item.get("fit", "cover"),
+                matte=item.get("matte"),
+                centering=item.get("centering"),
+                sprites_html=sprites_html,
+                context_hook=context_hook,
+                brand_label=brand_label,
+                status_label=status_label,
+                rewrite_prompt=rewrite_prompt,
+                speaker=speaker,
+                speaker_color=style.get("name_colors", {}).get(speaker),
+                dialogue_text=text,
+                teaser_note=teaser_note,
+            )
+            printed = list(
+                filter(
+                    None,
+                    [
+                        context_hook,
+                        brand_label,
+                        status_label,
+                        rewrite_prompt,
+                        speaker if speaker != "旁白" else "",
+                        text,
+                        teaser_note,
+                    ],
+                )
+            )
         else:  # choice_ending
             choices = item.get("choices") or []
             if not isinstance(choices, list) or not choices:

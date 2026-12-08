@@ -15,11 +15,11 @@ description: 为视觉小说制作小红书、小黑盒图文推荐。从原作�
 
 ## 选画面与写上屏字
 
-制作推荐帖时必读[图文编排与数字取舍](references/carousel.md)与[电影感视觉编排、路人盲审与多模态自检规范](references/aesthetic-craft.md)。把理解稿里的动作、信息差或表情落到具体画面。**默认以审美和路人 3 秒看懂为最高优先级，不计成本做到杂志/电影级成图**：
+制作推荐帖时必读[图文编排与数字取舍](references/carousel.md)与[电影感视觉编排、路人盲审与多模态自检规范](references/aesthetic-craft.md)；如要制作**「双坏结局 + 实时改写破局」**冷启动爆款图文/短视频，请按[双坏结局 + 实时改写 SOP](references/double-be-sop.md)执行（`sop_mode: "double_be_rewrite"`，支持 `bad_end` 印章卡与 `rewrite_demo` 实时改写卡）。把理解稿里的动作、信息差或表情落到具体画面。**默认以审美和路人 3 秒看懂为最高优先级，不计成本做到杂志/电影级成图**：
 
 - **选定审美主题（`theme`）与视觉节奏**：在 `post.json` 指定 `theme`（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）启用 HTML/CSS + Playwright 高质感渲染引擎。整组图文按“P1 电影海报封面 → P2 杂志档案卡 → P3~P5 电影字幕风 / 斜切分屏 / 拍立得或宽银幕剧照 → P6 互动分支选项卡”安排视觉节奏，禁止连续 4 页以上同模板。
 - **封面（`poster_cover`）**挑一个本期确实讲到的悬念或瞬间。**封面禁止放置传统游戏对话框**，用大字标题、10–18 字情绪副标题与冲击力特写抓住点击。先用手机缩略尺寸看焦点和完整标题。
-- **内页（“上导读 + 下原话”）**在 `cinema_scene` / `split_dialogue` 上方用 `context_hook`（10–18 字推荐人口吻）交代前情钩子，下方保留逐字核对的真实剧本台词，或用 `editorial_still` 呈现无字反应、局部特写与拍立得/宽银幕对照。生成底图时给后期排字留位，要求清除无意出现的文字、伪字和数字。已有生图服务见[本机封面 API](references/cover-api.md)。
+- **内页（“上导读 + 下原话”）**在 `cinema_scene` / `split_dialogue` 上方用 `context_hook`（10–18 字推荐人口吻）交代前情钩子，下方保留逐字核对的真实剧本台词，或用 `editorial_still` 呈现无字反应、局部特写与拍立得/宽银幕对照。生成底图时给后期排字留位，要求清除无意出现的文字、伪字和数字。已有通用 OpenAI 生图服务见[本机封面 API](references/cover-api.md)；如本机配置了私有 ComfyUI 生图/改图/9:16 有声视频服务（外置 `~/.xhs-vn-post/media.local.json`，不入仓库），优先先跑 `python scripts/media_gen.py doctor` 再按[私有媒体生成指南](references/media-gen.md)执行 `t2i` / `edit` / `video`。
 - **结尾互动（`choice_ending`）**如果原作存在真实分支抉择，末页将其做成毛玻璃互动选项卡片并配提问；无核实选项时使用 `editorial_still` 收尾。
 - **文案**把解释性转场交给推荐人，把有性格的台词留给原角色。数字进标题、画面、正文或话题之前，问删去它会不会让人误解人物的选择。能用情境讲清的精确次数和钟点留在底稿。决定动机的分差、倒计时、作品正式名称和数字原话可按出处保留。选用直接引语时保全原句，改写只用于转述。
 - **正文与话题**点明这是哪部作品、哪段体验，以及为什么值得亲自玩。正文可以补一个图里看不到的缘由。封面承诺要在内页兑现。核对作品名、角色名、分支、剧透和平台署名。

@@ -31,7 +31,13 @@ def read_edit(path, pack):
     """Resolve local media, preserve exact dialogue and version the authored edit."""
     content = path.read_bytes()
     data = json.loads(content.decode("utf-8-sig"))
-    fields(data, {"segments", "music", "accent", "theme"}, "剪辑稿")
+    fields(data, {"segments", "music", "accent", "theme", "sop_mode", "lang", "comment_seed"}, "剪辑稿")
+    if "sop_mode" in data and data["sop_mode"] not in {"double_be_rewrite"}:
+        raise ValueError("sop_mode 仅支持 double_be_rewrite")
+    if "lang" in data and data["lang"] not in {"zh", "en"}:
+        raise ValueError("lang 仅支持 zh / en")
+    if "comment_seed" in data and (not isinstance(data["comment_seed"], str) or not data["comment_seed"].strip()):
+        raise ValueError("comment_seed 须为非空字符串")
     digest = hashlib.sha256(pack["story_digest"].encode() + content)
     assets = set()
 
@@ -57,7 +63,10 @@ def read_edit(path, pack):
     result = []
     for i, segment in enumerate(segments, 1):
         where = f"段 {i}"
-        fields(segment, {"scene", "purpose", "seconds", "tail", "music", "effects", "shots"}, where)
+        fields(segment, {"scene", "purpose", "seconds", "tail", "music", "effects", "shots", "stage"}, where)
+        stage = segment.get("stage")
+        if stage is not None and stage not in {"hook", "be1", "be2", "rewrite", "cta"}:
+            raise ValueError(f"{where}.stage 仅支持 hook / be1 / be2 / rewrite / cta")
         purpose = segment.get("purpose")
         if not isinstance(purpose, str) or not purpose.strip():
             raise ValueError(f"{where} 请说明这段在叙事中做什么")
@@ -90,7 +99,8 @@ def read_edit(path, pack):
             raise ValueError(f"{where} 缺少画面")
         cuts = []
         for shot in shots:
-            fields(shot, {"at", "image", "video", "start", "camera", "caption", "headline", "fade", "context_hook"}, where)
+            fields(shot, {"at", "image", "video", "start", "camera", "caption", "headline", "fade",
+                          "context_hook", "stamp", "rewind_label", "rewrite_box", "transition"}, where)
             at = number(shot.get("at", 0), 0, .99, f"{where}.at")
             if (not cuts and at != 0) or (cuts and at <= cuts[-1]["at"]):
                 raise ValueError(f"{where} 首镜从 0 开始，后续画面切点须严格递增")
@@ -116,12 +126,30 @@ def read_edit(path, pack):
                     raise ValueError(f"{where} camera 需要 [x, y, zoom]")
                 for value, limits in zip(point, ((0, 1), (0, 1), (1, 3))):
                     number(value, *limits, f"{where}.camera")
+            transition = shot.get("transition", "none")
+            if transition not in {"none", "flash_white", "rewind"}:
+                raise ValueError(f"{where}.transition 仅支持 none / flash_white / rewind")
+            stamp = shot.get("stamp")
+            if stamp is not None:
+                fields(stamp, {"badge", "title", "tone"}, f"{where}.stamp")
+                if not isinstance(stamp.get("title"), str) or not stamp["title"].strip():
+                    raise ValueError(f"{where}.stamp.title 不能为空")
+            rewrite_box = shot.get("rewrite_box")
+            if rewrite_box is not None:
+                fields(rewrite_box, {"brand", "prompt", "status"}, f"{where}.rewrite_box")
+                if not isinstance(rewrite_box.get("prompt"), str) or not rewrite_box["prompt"].strip():
+                    raise ValueError(f"{where}.rewrite_box.prompt 不能为空")
+            rewind_label = shot.get("rewind_label", "")
+            if not isinstance(rewind_label, str):
+                raise ValueError(f"{where}.rewind_label 应为文字")
             cuts.append({"at": at, "image": still, "video": clip, "camera": camera,
                          "start": number(shot.get("start", 0), 0, 3600, f"{where}.start"),
                          "fade": number(shot.get("fade", 0), 0, 1, f"{where}.fade"),
                          "caption": caption, "headline": headline,
-                         "context_hook": shot.get("context_hook", "")})
-        result.append({**origin, "kind": "edit", "scene": index, "purpose": purpose,
+                         "context_hook": shot.get("context_hook", ""),
+                         "stamp": stamp, "rewind_label": rewind_label,
+                         "rewrite_box": rewrite_box, "transition": transition})
+        result.append({**origin, "kind": "edit", "scene": index, "purpose": purpose, "stage": stage,
                        "audio": voice["path"] if voice else None, "voice_text": voice["text"] if voice else "",
                        "seconds": seconds, "tail": tail, "music_level": bed, "effects": effects, "cuts": cuts})
     for target, stream in sorted(assets):
@@ -138,7 +166,9 @@ def read_edit(path, pack):
     for segment in result:
         segment["story_digest"] = signature
     return {"story_digest": signature, "edit_segments": result, "edit_music": music,
-            "edit_accent": accent, "edit_theme": data.get("theme") or pack.get("theme", "noir_cinema")}
+            "edit_accent": accent, "edit_theme": data.get("theme") or pack.get("theme", "noir_cinema"),
+            "sop_mode": data.get("sop_mode"), "lang": data.get("lang", "zh"),
+            "comment_seed": data.get("comment_seed", "")}
 
 
 def timing(shots, fps, limit):
@@ -281,6 +311,28 @@ def text_layer(shot, cut, prof, font, accent, theme_id="noir_cinema"):
             name = shot.get("speaker", "")
             tag = get_font(font, round(w * .029))
             draw.text((left + 2, top - tag.size - 14), name, font=tag, fill=accent, stroke_width=2, stroke_fill="#111722")
+    if cut.get("rewind_label"):
+        f_rw = get_font(font, round(w * .030))
+        rw_txt = "⏪ " + cut["rewind_label"]
+        draw.rounded_rectangle((left, round(h * .065), left + f_rw.getlength(rw_txt) + 32, round(h * .065) + f_rw.size + 22),
+                               radius=16, fill=(24, 14, 20, 224), outline=(255, 168, 168, 160), width=2)
+        draw.text((left + 16, round(h * .065) + 8), rw_txt, font=f_rw, fill=(255, 214, 214, 255))
+    stamp = cut.get("stamp")
+    if isinstance(stamp, dict) and stamp.get("title"):
+        f_st = get_font(font, round(w * .044))
+        st_txt = f"[{stamp.get('badge', 'BAD END')}] {stamp['title']}"
+        sy = round(h * .52)
+        draw.rounded_rectangle((left, sy, left + min(width, f_st.getlength(st_txt) + 44), sy + f_st.size + 30),
+                               radius=10, fill=(24, 8, 12, 232), outline=(225, 75, 75, 255), width=3)
+        draw.text((left + 20, sy + 12), st_txt, font=f_st, fill=(255, 240, 238, 255))
+    rb = cut.get("rewrite_box")
+    if isinstance(rb, dict) and rb.get("prompt"):
+        f_rb = get_font(font, round(w * .034))
+        ry = round(h * .56)
+        draw.rounded_rectangle((left, ry, right, ry + f_rb.size * 2 + 44),
+                               radius=14, fill=(14, 18, 28, 228), outline=accent, width=2)
+        draw.text((left + 20, ry + 12), rb.get("brand", "if_line · 实时改写"), font=get_font(font, round(w * .024)), fill=accent)
+        draw.text((left + 20, ry + f_rb.size + 20), rb["prompt"], font=f_rb, fill="white")
     return layer
 
 
@@ -317,6 +369,7 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
 
     size = prof["w"], prof["h"]
     black = Image.new("RGB", size)
+    white = Image.new("RGB", size, (248, 245, 240))
     for shot, length in zip(shots, counts):
         for cut, begin, end in cut_frames(shot, length):
             count = end - begin
@@ -339,11 +392,81 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
             color = layer.convert("RGB")
             viewport = cut["camera"]
             fade_frames = min(round(cut["fade"] * fps), count // 2)
+            transition = cut.get("transition", "none")
+            flash_frames = min(round(0.28 * fps), count // 2) if transition == "flash_white" else 0
+            rewind_frames = min(round(0.36 * fps), count // 2) if transition == "rewind" else 0
             with opening as inputs:
                 for f, image in enumerate(inputs):
                     rendered = camera_frame(image, *viewport, f / max(count - 1, 1)).copy()
                     if f < fade_frames:
                         rendered = Image.blend(black, rendered, f / fade_frames)
+                    if f < flash_frames:
+                        rendered = Image.blend(white, rendered, f / flash_frames)
+                    elif f < rewind_frames:
+                        # Subtle VHS scanline flash & slice jitter during rewind entry.
+                        k = 1.0 - f / rewind_frames
+                        rendered = Image.blend(rendered, white, 0.35 * k)
+                        d_rw = ImageDraw.Draw(rendered)
+                        for y_bar in range(0, size[1], 18):
+                            if (y_bar + f * 7) % 36 == 0:
+                                d_rw.line([(0, y_bar), (size[0], y_bar)], fill=(235, 210, 218), width=2)
                     rendered.paste(color, (0, 0), alpha)
                     yield rendered.tobytes()
+
+
+def validate_double_be_sop(edit_segments, counts, fps) -> dict:
+    """Validate timing, 3s zero-logo hook, 26s+ product reveal, and dual BE progression."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    total_sec = sum(counts) / fps
+    if total_sec > 50.0:
+        errors.append(f"SOP 时长超限：当前 {total_sec:.1f}s，上限 50s（推荐 40–45s）。")
+    elif total_sec < 35.0 or total_sec > 45.0:
+        warnings.append(f"当前总时长 {total_sec:.1f}s；SOP 推荐控制在 40–45s 以保证完播率。")
+
+    offset_sec = 0.0
+    rewrite_start = None
+    be_stages: set[str] = set()
+    be_stamps = 0
+    for seg, count in zip(edit_segments, counts):
+        seg_dur = count / fps
+        stage = seg.get("stage")
+        if stage in {"be1", "be2"}:
+            be_stages.add(stage)
+        for cut, begin, _ in cut_frames(seg, count):
+            cut_t = offset_sec + begin / fps
+            if cut.get("stamp"):
+                be_stamps += 1
+            if cut_t < 3.0:
+                head_cap = (cut.get("headline") or "") + " " + (seg.get("caption") or "")
+                if cut.get("rewrite_box") or "if_line" in head_cap.lower():
+                    errors.append("前 3 秒铁律违规：前 3 秒不得露出产品名/Logo/输入框。")
+            if stage == "rewrite" or cut.get("rewrite_box"):
+                if rewrite_start is None:
+                    rewrite_start = cut_t
+            hl = cut.get("headline") or ""
+            if "\n" not in hl and len(hl) > 16 and not hl.isascii():
+                warnings.append(f"标题「{hl}」单行偏长（>16字），建议拆行控制在 14 字内。")
+        offset_sec += seg_dur
+
+    if rewrite_start is None:
+        errors.append("缺少实时改写演示段（stage=rewrite 或 cut.rewrite_box）。")
+    elif rewrite_start < 20.0:
+        errors.append(f"产品露出过早（{rewrite_start:.1f}s < 20s）；SOP 要求压到第 26 秒情绪憋屈顶点之后。")
+    elif rewrite_start < 26.0:
+        warnings.append(f"产品露出现在 {rewrite_start:.1f}s，SOP 建议压到 26s 之后情绪反转更有爽感。")
+
+    if len(be_stages) < 2 and be_stamps < 2:
+        warnings.append("双坏结局检测不足 2 个（建议安排 be1 憋屈 + be2 意难平 递进）。")
+
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "metrics": {
+            "total_seconds": round(total_sec, 2),
+            "rewrite_start_seconds": round(rewrite_start, 2) if rewrite_start is not None else None,
+            "be_count": max(len(be_stages), be_stamps),
+        },
+    }
 

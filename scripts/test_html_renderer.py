@@ -237,6 +237,100 @@ class HtmlThemeAndSpecTests(unittest.TestCase):
             preflight = composer.verify_package(pkg, preflight=True)
             self.assertEqual(preflight["status"], "ready_for_user_review")
 
+    def test_double_be_sop_specs_and_review_checklist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _make_sample_assets(root)
+            font_path = composer.find_font(root, None)
+            config = {
+                "version": 1,
+                "work_title": "《夜班值守》",
+                "theme": "noir_cinema",
+                "renderer": "html",
+                "sop_mode": "double_be_rewrite",
+                "comment_seed": "如果是你，这一秒你会输入什么指令破局？",
+                "editorial_brief": "作品理解稿.md",
+                "background": "assets/bg.png",
+                "portraits": {"林见": "assets/hero.png"},
+                "post": {
+                    "platform": "xiaohongshu",
+                    "account": "测试账号",
+                    "title": "连选两次都寄了？我自己写结局！",
+                    "note": "两个结局都太憋屈了，来写你的反转结局。",
+                    "tags": ["互动小说"],
+                },
+                "images": [
+                    {
+                        "kind": "card",
+                        "layout": "bad_end",
+                        "selected_choice": "选项 A · 顺从签字",
+                        "stamp_badge": "BAD END 01",
+                        "stamp_title": "结局一：草率顶罪",
+                        "speaker": "林见",
+                        "text": "签完字门就从外面反锁了。",
+                        "sprites": [{"name": "林见"}],
+                        "art_text": "",
+                        "source": {"locator": "BE1", "visual": "盖章页"},
+                    },
+                    {
+                        "kind": "card",
+                        "layout": "bad_end",
+                        "rewind_label": "不服，重来！",
+                        "selected_choice": "选项 B · 当面硬刚",
+                        "stamp_badge": "BAD END 02",
+                        "stamp_title": "结局二：挚友替罪",
+                        "speaker": "林见",
+                        "text": "他替你拦下了保安，自己留在了走廊。",
+                        "sprites": [{"name": "林见"}],
+                        "art_text": "",
+                        "source": {"locator": "BE2", "visual": "倒带盖章页"},
+                    },
+                    {
+                        "kind": "card",
+                        "layout": "rewrite_demo",
+                        "context_hook": "两个官方结局都不服？",
+                        "brand_label": "if_line · 实时改写",
+                        "status_label": "AI 实时改写中…",
+                        "rewrite_prompt": "假装签字拖三秒，反手按响内线免提！",
+                        "speaker": "林见",
+                        "text": "走廊灯光骤然亮起——",
+                        "teaser_note": "反转刚起势 · 后续留给你写",
+                        "sprites": [{"name": "林见"}],
+                        "art_text": "",
+                        "source": {"locator": "实时改写", "visual": "改写输入框"},
+                    },
+                ],
+            }
+            temp_assets = root / "_tmp"
+            temp_assets.mkdir()
+            records = []
+            counter = 1
+            for idx, item in enumerate(config["images"], 1):
+                specs, counter = build_item_specs(
+                    item,
+                    config=config,
+                    base=root,
+                    style={**composer.STYLE},
+                    font_path=font_path,
+                    input_index=idx,
+                    temp_dir=temp_assets,
+                    sprite_counter_start=counter,
+                )
+                for html_doc, meta in specs:
+                    self.assertIn("<!DOCTYPE html>", html_doc)
+                    records.append({"order": len(records) + 1, "path": f"images/{len(records)+1:02d}.png", **meta})
+
+            self.assertIn("结局一：草率顶罪", records[0]["printed_text"])
+            self.assertIn("不服，重来！", records[1]["printed_text"])
+            self.assertIn("假装签字拖三秒，反手按响内线免提！", records[2]["printed_text"])
+            md = composer.review_markdown(
+                config["post"], records, [], {"issues": [], "retained": []},
+                sop_mode="double_be_rewrite", comment_seed=config["comment_seed"],
+            ).decode("utf-8")
+            self.assertIn("评论区冷启动置顶话术", md)
+            self.assertIn("双坏结局 + 实时改写 SOP 必查清单", md)
+            self.assertIn("如果是你，这一秒你会输入什么指令破局？", md)
+
 
 if __name__ == "__main__":
     unittest.main()

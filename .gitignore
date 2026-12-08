@@ -11,6 +11,9 @@ venv/
 .env
 .env.*
 !.env.example
+*.local.json
+media.local.json
+providers.local.json
 cookies/
 *cookie*.json
 *.log

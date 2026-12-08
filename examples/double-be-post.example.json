@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "work_title": "《夜班不宜结丹》",
+  "theme": "noir_cinema",
+  "renderer": "html",
+  "sop_mode": "double_be_rewrite",
+  "editorial_brief": "作品理解稿.md",
+  "chapter_tag": "第一章 · 值班室",
+  "text_overflow": "paginate",
+  "background": "assets/background.png",
+  "portraits": {
+    "沈青禾": "assets/portrait.png"
+  },
+  "style": {
+    "name_colors": {
+      "沈青禾": "#d4b88ce8"
+    }
+  },
+  "comment_seed": "我是真没想到选硬刚也会翻车……如果是你，这一秒你会输入什么指令破局？",
+  "post": {
+    "platform": "xiaohongshu",
+    "title": "连选两次都寄了？我自己写结局！",
+    "note": "两个官方坏结局都太憋屈了。\n\n来 if_line 写下你的一句话，实时生成你的专属结局。\n\n#互动小说 #视觉小说 #多结局 #if_line",
+    "tags": ["互动小说", "视觉小说", "多结局", "if_line"]
+  },
+  "images": [
+    {
+      "kind": "card",
+      "layout": "poster_cover",
+      "path": "assets/cover.png",
+      "centering": [0.5, 0.3],
+      "kicker": "POV · 午夜急诊死局",
+      "title": "连选两次都寄了",
+      "subtitle": "反派拿前途逼你二选一，选顺从还是硬刚？",
+      "title_position": "bottom",
+      "art_text": "",
+      "source": {"locator": "第一章开场", "visual": "无Logo高颜值危机首帧"}
+    },
+    {
+      "kind": "card",
+      "layout": "bad_end",
+      "background": "assets/background.png",
+      "context_hook": "你以为顺从就能保住推免名额？",
+      "selected_choice": "选项 A · 默默签下保密协议",
+      "stamp_badge": "BAD END 01",
+      "stamp_title": "结局 1：草率顶罪",
+      "stamp_position": "bottom",
+      "speaker": "沈青禾",
+      "text": "签完字的那一刻，门外的锁声就已经落下。",
+      "sprites": [{"name": "沈青禾"}],
+      "art_text": "",
+      "source": {"locator": "第一章 BE1 分支", "visual": "憋屈翻车盖章"}
+    },
+    {
+      "kind": "card",
+      "layout": "bad_end",
+      "background": "assets/background.png",
+      "rewind_label": "不服，重来！",
+      "context_hook": "倒带改选硬刚，代价却比死更难受",
+      "selected_choice": "选项 B · 当面揭穿主任",
+      "stamp_badge": "BAD END 02",
+      "stamp_title": "结局 2：挚友替罪",
+      "stamp_position": "bottom",
+      "speaker": "沈青禾",
+      "text": "他替你拦下了监控室的门，自己留在了走廊尽头。",
+      "sprites": [{"name": "沈青禾"}],
+      "art_text": "",
+      "source": {"locator": "第一章 BE2 分支", "visual": "倒带重来意难平结局"}
+    },
+    {
+      "kind": "card",
+      "layout": "rewrite_demo",
+      "background": "assets/background.png",
+      "context_hook": "两个官方结局都不服？直接写下你的破局指令",
+      "brand_label": "if_line · 实时改写",
+      "status_label": "AI 实时改写中…",
+      "rewrite_prompt": "假装签字拖住他三秒，反手把内线免提按到院长室！",
+      "speaker": "沈青禾",
+      "text": "走廊顶灯忽然全部亮起，他手里的协议僵在半空——",
+      "teaser_note": "反转刚起势 · 后续由你继续写",
+      "sprites": [{"name": "沈青禾"}],
+      "art_text": "",
+      "source": {"locator": "if_line 实时改写演示", "visual": "自定义输入框与反转起势"}
+    },
+    {
+      "kind": "card",
+      "layout": "choice_ending",
+      "background": "assets/background.png",
+      "kicker": "YOUR TURN",
+      "prompt": "如果是你，这一秒怎么破局？",
+      "choices": [
+        "在 if_line 输入你的反转指令",
+        "看主页置顶试玩入口，3 秒直达同款节点"
+      ],
+      "footer": "《夜班不宜结丹》 · if_line",
+      "art_text": "",
+      "source": {"locator": "结尾互动收口", "visual": "互动引导页"}
+    }
+  ]
+}

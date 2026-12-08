@@ -1,0 +1,55 @@
+{
+  "transport": "ssh",
+  "ssh": {
+    "target": "${IFLINE_GPU_SSH}",
+    "port": 22,
+    "identity_file": "",
+    "remote_app_dir": "/path/to/your/app"
+  },
+  "http": {
+    "image_base_url": "http://127.0.0.1:8188",
+    "video_base_url": "http://127.0.0.1:8189",
+    "local_workflows_dir": ""
+  },
+  "image": {
+    "port": 8188,
+    "t2i": {
+      "workflow": "workflows/flux3_klein_t2i.json",
+      "prompt_node": "4",
+      "prompt_field": "text",
+      "size_node": "6",
+      "save_node": "9",
+      "default_width": 864,
+      "default_height": 1536,
+      "default_prefix": "bg/gen"
+    },
+    "edit": {
+      "workflow": "workflows/flux3_klein_edit_expression.json",
+      "prompt_node": "49",
+      "prompt_field": "prompt",
+      "ref_node": "54",
+      "ref_field": "image",
+      "size_node": "55",
+      "save_node": "9",
+      "default_width": 1024,
+      "default_height": 1024,
+      "default_prefix": "diff/edit"
+    }
+  },
+  "video": {
+    "port": 8189,
+    "t2v": {
+      "workflow": "workflows/h3_t2v.json",
+      "prompt_node": "5",
+      "prompt_field": "prompt",
+      "save_node": "14",
+      "first_frame_node": "15",
+      "first_frame_field": "first_frame",
+      "default_prefix": "cg/gen",
+      "presets": {
+        "draft": {"width": 480, "height": 864, "length": 56},
+        "final": {"width": 768, "height": 1344, "length": 124}
+      }
+    }
+  }
+}

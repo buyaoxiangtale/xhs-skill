@@ -13,7 +13,7 @@ description: 为视觉小说制作小红书图文和竖版推荐视频，与 xhs
 
 1. 用同一发布版本或当前创作稿取材。公开作品按 release ID 取全部路线与各章冻结图；制作中作品按项目取故事圣经、全部路线的情景正文、大纲和选项。离线可以读取已有作品导出，写明范围和缺失段落。取材命令只输出内部阅读材料。
 2. 按路线读原文，比较候选高光与前因。选好具体情景后再取该场的媒体。旧项目 `fetch-ifline --project ID --path-id PATH --chapter 0 --start INDEX --count N` 可按指定路线取剧本配音；多路线须指定路线。自动评分只辅助查找。冻结发布版的镜头和声音应从该版自己的素材绑定取，避免混入当前创作稿。
-3. 介绍词在 `post.json` 的 scene.text。角色有可核实的原作音轨时，绑定对应的短句。需要合成旁白或角色配读时，使用用户指定的配音 API，按[配音准备](references/directing.md#配音准备)试配。Windows 系统音色不作为备用。可在 source.video_background 单独为竖屏构图。
+3. 介绍词在 `post.json` 的 scene.text。角色有可核实的原作音轨时，绑定对应的短句。需要合成旁白或角色配读时，使用用户指定的配音 API，按[配音准备](references/directing.md#配音准备)试配。Windows 系统音色不作为备用。可在 source.video_background 单独为竖屏构图。需要把静帧变成 9:16 动态开场 CG 或补绘表情差分时，可调用根目录 `scripts/media_gen.py`（见 `../references/media-gen.md`）生成本地 PNG/MP4 再放入 `video-edit.json`。
 4. **按作品导演剪辑。** 新做推荐视频时，根据 [剪辑与表演](references/directing.md) 在工作目录编写 `video-edit.json`。让开头、发展和收尾各有戏剧任务。决定何时留出停顿、何时给动作或反应、何时拿掉声音，再选对应的画面和剪法。视频可在同一段旁白里换多个景别、切实机片段或加无对白画面，图文继续用自己的页序。
 5. 使用以下命令生成预览。配套 skill 可在常用 skills 目录自动发现，独立安装可设置 `XHS_VN_SKILL_DIR` 为 xhs-vn-post 根目录。
 
@@ -34,6 +34,7 @@ python scripts/promo_pack.py --workdir "作品目录" run
 ## 成品验收与交付
 
 - **电影感叠加与主题一致性**：`video-edit.json` 支持顶层 `theme`（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）与单镜 `context_hook`（上导读），优先调用 Playwright HTML/CSS 透明叠加层渲染无硬框电影字幕、宋体宽字距标题与羽化立绘。
+- **双坏结局 + 实时改写冷启动模式（`sop_mode: "double_be_rewrite"`）**：`video-edit.json` 支持段级 `stage`（`hook`/`be1`/`be2`/`rewrite`/`cta`）、镜头级 `stamp` 印章、`rewind_label` 倒带标识、`rewrite_box` 输入框与 `transition`（`flash_white`/`rewind`），并内置 `sfx.py` 音效（`sfx_rewind`、`sfx_impact`、`sfx_typing`）与安全区（底 22%/右 15%）及 45s/前3秒/26s后露出的自动校验（详见 `../references/double-be-sop.md` 与 `examples/double-be-video-edit.example.json`）。
 - 单篇图文统一 3:4，缩到手机宽度检查人物、动作和文字。竖屏底部与右侧给平台控件留空间。先处理画面运镜，字幕和名牌最后绘制；选封面用完整静帧。
 - 原句、声音、出场人、路线逐镜核对。完整观看有声版和静音版，**必须用 `read_file` 打开 `storyboard.jpg` 与 `covers/cover_1.png` 检查文字是否遮挡人脸、对比度与氛围质感**，再让没读过原作的盲测 Agent 只看成片文字复述动机、变化和结果。记录答错的页或时间，修完再看。review 的亮度与动态指标只能辅助判断。
 - 交付实际使用的封面、图序或视频、标题、正文、话题、目标账号及审核单。账号待定时标记待核对。**发布前须用户看过完整版本并明确同意，任何修改后重新审核。此 skill 只生成本地文件。**
