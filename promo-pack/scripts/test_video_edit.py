@@ -89,6 +89,30 @@ class VideoEditTests(unittest.TestCase):
         self.assertEqual(report["metrics"]["rewrite_start_seconds"], 26.0)
         self.assertEqual(report["metrics"]["be_count"], 2)
 
+        # Single-BE (be_rewrite) fast 30s flow: 1 BE + rewrite at 17s should pass with zero warnings.
+        single_be = {
+            "sop_mode": "be_rewrite",
+            "lang": "zh",
+            "segments": [
+                {"stage": "hook", "purpose": "开场危机", "seconds": 8.0,
+                 "shots": [{"at": 0, "image": "clue.png", "headline": "凌晨死局", "caption": "none"}]},
+                {"stage": "be", "purpose": "单坏结局翻车", "seconds": 9.0,
+                 "shots": [{"at": 0, "image": "clue.png", "transition": "flash_white",
+                            "stamp": {"badge": "BAD END", "title": "结局：草率灭口"}, "caption": "none"}]},
+                {"stage": "rewrite", "purpose": "去平台写好结局", "seconds": 8.0,
+                 "shots": [{"at": 0, "image": "clue.png", "rewrite_box": {"prompt": "来写你的好结局！"}, "caption": "none"}]},
+                {"stage": "cta", "purpose": "留白导流", "seconds": 5.0,
+                 "shots": [{"at": 0, "image": "clue.png", "headline": "你会怎么选", "caption": "none"}]},
+            ],
+        }
+        self.edit.write_text(json.dumps(single_be, ensure_ascii=False), "utf-8")
+        s_parsed = read_edit(self.edit, self.pack)
+        s_counts = timing(s_parsed["edit_segments"], 30, 60)
+        s_report = validate_double_be_sop(s_parsed["edit_segments"], s_counts, 30)
+        self.assertTrue(s_report["ok"], s_report["errors"])
+        self.assertEqual(s_report["warnings"], [])
+        self.assertEqual(s_report["metrics"]["be_count"], 1)
+
         # Violation: product reveal too early (<20s) + brand in first 3s
         bad = json.loads(json.dumps(sop_data))
         bad["segments"][0]["shots"][0]["headline"] = "if_line 功能介绍"

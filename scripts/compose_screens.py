@@ -112,8 +112,8 @@ def read_config(path):
                     "background", "portraits", "style", "text_overflow", "post", "images",
                     "editorial_brief", "number_notes", "renderer", "theme",
                     "sop_mode", "comment_seed"}, "配置")
-    if "sop_mode" in config and config["sop_mode"] not in {"double_be_rewrite"}:
-        raise ConfigError("sop_mode 仅支持 double_be_rewrite")
+    if "sop_mode" in config and config["sop_mode"] not in {"be_rewrite", "double_be_rewrite"}:
+        raise ConfigError("sop_mode 仅支持 be_rewrite / double_be_rewrite")
     if "comment_seed" in config:
         text_value(config["comment_seed"], "comment_seed", multiline=True)
     if type(config.get("version")) is not int or config["version"] != 1:
@@ -552,16 +552,16 @@ def review_markdown(post, records, warnings, review, *, sop_mode=None, comment_s
               "", "## 话题", "", "  ".join("#" + tag.lstrip("#") for tag in post["tags"]) or "无"]
     if comment_seed:
         lines += ["", "## 评论区冷启动置顶话术", "", comment_seed]
-    if sop_mode == "double_be_rewrite":
+    if sop_mode in {"be_rewrite", "double_be_rewrite"}:
         lines += [
-            "", "## 双坏结局 + 实时改写 SOP 必查清单", "",
-            "- [ ] 封面/首屏无片头、无 Logo，第一眼看懂绝境与二选一死局",
-            "- [ ] BE 1（憋屈/被耍）与 BE 2（虐心/意难平）情绪递进清晰，未重复同一种死法",
-            "- [ ] 倒带回溯标记明确，`if_line` 实时改写指令在手机端清晰可读",
-            "- [ ] 改写新结局只演反转起势留白，未剧透完整爽点",
+            "", "## 坏结局 + 平台改写 SOP 必查清单", "",
+            "- [ ] 封面/首屏无片头、无 Logo，第一眼看懂绝境与关键抉择",
+            "- [ ] 坏结局（1 个高冲击 BE 或 2 个递进 BE）憋屈/意难平感足，能激发“我要改写”冲动",
+            "- [ ] 如演示倒带，标记明确；`if_line` 实时改写/好选项入口在手机端清晰可读",
+            "- [ ] 改写新结局只演反转起势留白，把做出好结局的机会留给平台用户",
             "- [ ] 核心字幕与输入框避开平台底部/右侧 UI 遮挡区",
             "- [ ] 主页/评论区导流链接已实测可 3 秒直达视频同款抉择节点且游客免登录可体验",
-            "- [ ] 评论区已备好置顶互动话术（引导「如果是你怎么写」）",
+            "- [ ] 评论区已备好置顶互动话术（引导「如果是你，你会怎么选/怎么写」）",
         ]
     if review["issues"]:
         lines += ["", "## 交给发布工具前须处理", ""]
@@ -591,12 +591,12 @@ def compose(config_path, *, output=None, validate_only=False):
         read_editorial(config, base)
     frames = render_all(config, base, style, font_path, warnings)
     sop_mode = config.get("sop_mode")
-    if sop_mode == "double_be_rewrite":
+    if sop_mode in {"be_rewrite", "double_be_rewrite"}:
         layouts = [meta.get("layout") for _, meta in frames]
-        if layouts.count("bad_end") < 2:
-            warnings.append("double_be_rewrite 模式建议至少包含 2 张 bad_end 卡（BE 1 憋屈 + BE 2 意难平）。")
-        if "rewrite_demo" not in layouts:
-            warnings.append("double_be_rewrite 模式建议包含 1 张 rewrite_demo 实时改写演示卡。")
+        if layouts.count("bad_end") < 1:
+            warnings.append("be_rewrite / double_be_rewrite 模式建议至少包含 1 张 bad_end 卡（可做 1 个或 2 个坏结局）。")
+        if "rewrite_demo" not in layouts and "choice_ending" not in layouts:
+            warnings.append("建议包含 rewrite_demo 实时改写演示卡或 choice_ending 互动引导卡，引导用户去平台做更好的选择。")
     warnings = list(dict.fromkeys(warnings))
     artifacts, records = {}, []
     for index, (image, meta) in enumerate(frames, 1):

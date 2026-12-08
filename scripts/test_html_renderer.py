@@ -328,8 +328,28 @@ class HtmlThemeAndSpecTests(unittest.TestCase):
                 sop_mode="double_be_rewrite", comment_seed=config["comment_seed"],
             ).decode("utf-8")
             self.assertIn("评论区冷启动置顶话术", md)
-            self.assertIn("双坏结局 + 实时改写 SOP 必查清单", md)
+            self.assertIn("坏结局 + 平台改写 SOP 必查清单", md)
             self.assertIn("如果是你，这一秒你会输入什么指令破局？", md)
+
+            # Single-BE (1 bad_end + choice_ending) under sop_mode="be_rewrite" should also pass cleanly.
+            single_cfg = json.loads(json.dumps(config))
+            single_cfg["sop_mode"] = "be_rewrite"
+            single_cfg["images"] = [
+                single_cfg["images"][0],
+                {
+                    "kind": "card",
+                    "layout": "choice_ending",
+                    "prompt": "太憋屈了？来平台自己做一个好结局",
+                    "choices": ["去 if_line 选更好的一步", "自己写一句反转指令"],
+                    "art_text": "",
+                    "source": {"locator": "结尾引导", "visual": "互动页"},
+                },
+            ]
+            single_cfg_path = root / "single_post.json"
+            single_cfg_path.write_text(json.dumps(single_cfg, ensure_ascii=False), encoding="utf-8")
+            val_res = composer.compose(single_cfg_path, validate_only=True)
+            sop_warns = [w for w in val_res["warnings"] if "bad_end" in w or "rewrite_demo" in w]
+            self.assertEqual(sop_warns, [])
 
 
 if __name__ == "__main__":

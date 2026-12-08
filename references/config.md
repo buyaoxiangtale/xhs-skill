@@ -10,7 +10,7 @@
 | `work_title` | 必填，作品名。VN 场景默认绘入角标，可逐页关闭 |
 | `renderer` | 可选，`pillow` / `html` / `auto`。指定 `theme`、`card`、`layout` 或 `context_hook` 时自动启用 `html`；旧配置默认 `pillow` |
 | `theme` | 可选，审美主题 ID（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）或覆盖对象 |
-| `sop_mode` | 可选，填 `"double_be_rewrite"` 开启双坏结局 + 实时改写冷启动 SOP 检查与 8 项必查清单 |
+| `sop_mode` | 可选，填 `"be_rewrite"`（兼容 `"double_be_rewrite"`）开启坏结局（1 个或 2 个）+ 平台改写/好选项引导 SOP 检查 |
 | `comment_seed` | 可选，冷启动置顶评论区话术，将一并输出至 `发布审核单.md` |
 | `editorial_brief` | 作品介绍模式填工作目录中已写好的理解稿路径。纯素材整理兼容旧配置。 |
 | `chapter_tag` | 可选，情景/章节说明；过宽时报错，不裁掉文字 |

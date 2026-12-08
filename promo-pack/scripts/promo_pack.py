@@ -334,10 +334,10 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
     fps = int(vcfg.get("fps", 30))
     counts = timing(shots, fps, vcfg.get("max_seconds", 60))
     sop_report = None
-    if pack.get("sop_mode") == "double_be_rewrite":
+    if pack.get("sop_mode") in {"be_rewrite", "double_be_rewrite"}:
         sop_report = validate_double_be_sop(shots, counts, fps)
         if not sop_report["ok"]:
-            raise ValueError("双坏结局 SOP 校验未通过：" + "；".join(sop_report["errors"]))
+            raise ValueError("坏结局改写 SOP 校验未通过：" + "；".join(sop_report["errors"]))
     cache.mkdir(parents=True, exist_ok=True)
     mp4 = out / "video" / "promo.mp4"
     mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -371,10 +371,10 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
         make_preview(images, str(out / "storyboard.jpg"), thumb_w=270, cols=4)
         if sop_report is not None:
             timeline += [
-                "", "## 双坏结局 + 实时改写 SOP 质检", "",
-                f"- 总时长：{sop_report['metrics']['total_seconds']}s（推荐 40–45s，上限 50s）",
-                f"- 实时改写露出时刻：{sop_report['metrics']['rewrite_start_seconds']}s（铁律 >= 20s，推荐 >= 26s）",
-                f"- 坏结局阶段数：{sop_report['metrics']['be_count']}",
+                "", "## 坏结局 + 平台改写 SOP 质检", "",
+                f"- 总时长：{sop_report['metrics']['total_seconds']}s（单BE推荐 25–38s，双BE推荐 35–45s，上限 50s）",
+                f"- 实时改写/好选项引导露出时刻：{sop_report['metrics']['rewrite_start_seconds']}s",
+                f"- 坏结局数量：{sop_report['metrics']['be_count']} 个",
             ]
             for warn in sop_report["warnings"]:
                 timeline.append(f"- ⚠️ {warn}")
@@ -384,9 +384,9 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
                 "", "### 上线前 8 项必查", "",
                 "- [ ] 前 3 秒无片头、无 Logo，第一眼看懂危机",
                 "- [ ] 总时长 <= 45 秒，无超过 2 秒的静音或静态冷场",
-                "- [ ] BE 1（憋屈）与 BE 2（意难平）情绪反差清晰",
-                "- [ ] 26s 后 `if_line` 输入框在手机竖屏清晰可读",
-                "- [ ] 实时改写新结局只演反转起势，未剧透完整结果",
+                "- [ ] 坏结局（1 个高冲击或 2 个递进）憋屈/意难平情绪充分",
+                "- [ ] `if_line` 输入框/好选项引导在手机竖屏清晰可读",
+                "- [ ] 实时改写新结局只演反转起势，把做出好结局的机会留给平台用户",
                 "- [ ] 核心字幕、选项与输入框避开底部 22% 与右侧 15% 平台 UI 遮挡区",
                 "- [ ] 手机实测点击主页链接 3 秒直达同款节点且免登录首体验",
                 "- [ ] 评论区已备好置顶互动引导评论",

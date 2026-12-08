@@ -32,8 +32,8 @@ def read_edit(path, pack):
     content = path.read_bytes()
     data = json.loads(content.decode("utf-8-sig"))
     fields(data, {"segments", "music", "accent", "theme", "sop_mode", "lang", "comment_seed"}, "剪辑稿")
-    if "sop_mode" in data and data["sop_mode"] not in {"double_be_rewrite"}:
-        raise ValueError("sop_mode 仅支持 double_be_rewrite")
+    if "sop_mode" in data and data["sop_mode"] not in {"be_rewrite", "double_be_rewrite"}:
+        raise ValueError("sop_mode 仅支持 be_rewrite / double_be_rewrite")
     if "lang" in data and data["lang"] not in {"zh", "en"}:
         raise ValueError("lang 仅支持 zh / en")
     if "comment_seed" in data and (not isinstance(data["comment_seed"], str) or not data["comment_seed"].strip()):
@@ -65,8 +65,8 @@ def read_edit(path, pack):
         where = f"段 {i}"
         fields(segment, {"scene", "purpose", "seconds", "tail", "music", "effects", "shots", "stage"}, where)
         stage = segment.get("stage")
-        if stage is not None and stage not in {"hook", "be1", "be2", "rewrite", "cta"}:
-            raise ValueError(f"{where}.stage 仅支持 hook / be1 / be2 / rewrite / cta")
+        if stage is not None and stage not in {"hook", "be", "be1", "be2", "rewrite", "cta"}:
+            raise ValueError(f"{where}.stage 仅支持 hook / be / be1 / be2 / rewrite / cta")
         purpose = segment.get("purpose")
         if not isinstance(purpose, str) or not purpose.strip():
             raise ValueError(f"{where} 请说明这段在叙事中做什么")
@@ -415,24 +415,20 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
 
 
 def validate_double_be_sop(edit_segments, counts, fps) -> dict:
-    """Validate timing, 3s zero-logo hook, 26s+ product reveal, and dual BE progression."""
+    """Validate timing, 3s zero-logo hook, product reveal pacing, and 1-or-2 BE progression."""
     errors: list[str] = []
     warnings: list[str] = []
     total_sec = sum(counts) / fps
-    if total_sec > 50.0:
-        errors.append(f"SOP 时长超限：当前 {total_sec:.1f}s，上限 50s（推荐 40–45s）。")
-    elif total_sec < 35.0 or total_sec > 45.0:
-        warnings.append(f"当前总时长 {total_sec:.1f}s；SOP 推荐控制在 40–45s 以保证完播率。")
 
     offset_sec = 0.0
     rewrite_start = None
-    be_stages: set[str] = set()
+    be_segments = 0
     be_stamps = 0
     for seg, count in zip(edit_segments, counts):
         seg_dur = count / fps
         stage = seg.get("stage")
-        if stage in {"be1", "be2"}:
-            be_stages.add(stage)
+        if stage in {"be", "be1", "be2"}:
+            be_segments += 1
         for cut, begin, _ in cut_frames(seg, count):
             cut_t = offset_sec + begin / fps
             if cut.get("stamp"):
@@ -449,15 +445,26 @@ def validate_double_be_sop(edit_segments, counts, fps) -> dict:
                 warnings.append(f"标题「{hl}」单行偏长（>16字），建议拆行控制在 14 字内。")
         offset_sec += seg_dur
 
-    if rewrite_start is None:
-        errors.append("缺少实时改写演示段（stage=rewrite 或 cut.rewrite_box）。")
-    elif rewrite_start < 20.0:
-        errors.append(f"产品露出过早（{rewrite_start:.1f}s < 20s）；SOP 要求压到第 26 秒情绪憋屈顶点之后。")
-    elif rewrite_start < 26.0:
-        warnings.append(f"产品露出现在 {rewrite_start:.1f}s，SOP 建议压到 26s 之后情绪反转更有爽感。")
+    be_count = max(be_segments, be_stamps)
+    if total_sec > 50.0:
+        errors.append(f"SOP 时长超限：当前 {total_sec:.1f}s，上限 50s。")
+    elif be_count >= 2 and (total_sec < 35.0 or total_sec > 45.0):
+        warnings.append(f"双坏结局版本当前总时长 {total_sec:.1f}s；建议控制在 35–45s 以保证完播率。")
+    elif be_count <= 1 and (total_sec < 20.0 or total_sec > 45.0):
+        warnings.append(f"单坏结局版本当前总时长 {total_sec:.1f}s；建议控制在 25–38s 节奏最紧凑。")
 
-    if len(be_stages) < 2 and be_stamps < 2:
-        warnings.append("双坏结局检测不足 2 个（建议安排 be1 憋屈 + be2 意难平 递进）。")
+    if rewrite_start is None:
+        errors.append("缺少实时改写/好选项引导段（stage=rewrite 或 cut.rewrite_box）。")
+    else:
+        hard_min = 20.0 if be_count >= 2 else 12.0
+        rec_min = 26.0 if be_count >= 2 else 16.0
+        if rewrite_start < hard_min:
+            errors.append(f"产品露出过早（{rewrite_start:.1f}s < {hard_min:.0f}s）；需先用坏结局把情绪憋屈感拉满后再亮出 if_line。")
+        elif rewrite_start < rec_min:
+            warnings.append(f"产品露出现在 {rewrite_start:.1f}s，建议压到 {rec_min:.0f}s 之后情绪反转更有爽感。")
+
+    if be_count < 1:
+        warnings.append("未检测到坏结局段落（建议安排 1 个或 2 个 BE，再引导用户去平台改写好结局）。")
 
     return {
         "ok": not errors,
@@ -466,7 +473,10 @@ def validate_double_be_sop(edit_segments, counts, fps) -> dict:
         "metrics": {
             "total_seconds": round(total_sec, 2),
             "rewrite_start_seconds": round(rewrite_start, 2) if rewrite_start is not None else None,
-            "be_count": max(len(be_stages), be_stamps),
+            "be_count": be_count,
         },
     }
+
+
+validate_be_rewrite_sop = validate_double_be_sop
 
