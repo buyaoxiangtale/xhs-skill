@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import compile_storyboard as cs  # noqa: E402
+import media_gen as mg  # noqa: E402
+
+
+def _shot(index, size, seconds, subtitle="", lip=False):
+    return {
+        "id": f"V{index}",
+        "stage": "story",
+        "purpose": f"镜头{index}",
+        "shot_size": size,
+        "seconds": seconds,
+        "video": f"assets/clip_{index:02d}.mp4",
+        "speaker": "Evelyn" if subtitle else "",
+        "subtitle": subtitle,
+        "lip_sync": lip,
+        "prompt_frame": "she waits",
+        "prompt_video": "she speaks" if subtitle else "she waits",
+        "refs": ["assets/ref_face.png"],
+        "prop_ids": ["folder"] if index == 1 else [],
+    }
+
+
+class CompileStoryboardTests(unittest.TestCase):
+    def story(self, shots):
+        return {
+            "style_id": "kr_manhwa_luxury",
+            "theme": "noir_cinema",
+            "props": [{"id": "folder", "appearance": "cream acquisition folder"}],
+            "shots": shots,
+        }
+
+    def test_compiles_one_subtitle_and_rejects_drift_rules(self):
+        line = "好……这五年的情分，今天两清。"
+        shots = [
+            _shot(1, "medium", 4.0),
+            _shot(2, "detail", 3.6),
+            _shot(3, "three_quarter", 5.2, line, lip=True),
+        ]
+        edit, jobs = cs.compile_storyboard(self.story(shots), source=Path("storyboard.json"))
+        self.assertEqual(edit["segments"][2]["shots"][0]["subtitle"], line)
+        self.assertEqual(jobs["jobs"][2]["dialogue_sha256"], mg.dialogue_sha256(line))
+        self.assertIn("cream acquisition folder", jobs["jobs"][0]["frame_prompt"])
+        self.assertNotIn("folder", jobs["jobs"][1]["frame_prompt"])
+
+        drifted = self.story(shots)
+        drifted["shots"][2]["dialogue"] = "好……这五年的勤奋，今天两清。"
+        with self.assertRaises(cs.StoryboardError):
+            cs.compile_storyboard(drifted, source=Path("storyboard.json"))
+
+        same_size = self.story([_shot(1, "medium", 4.0), _shot(2, "medium", 4.2)])
+        with self.assertRaisesRegex(cs.StoryboardError, "景别"):
+            cs.compile_storyboard(same_size, source=Path("storyboard.json"))
+
+        too_many_faces = [
+            _shot(i, size, 3.4 + i * 0.2, "一句台词。", lip=True)
+            for i, size in enumerate(("medium", "detail", "ots"), 1)
+        ]
+        with self.assertRaisesRegex(cs.StoryboardError, "正脸开口"):
+            cs.compile_storyboard(self.story(too_many_faces), source=Path("storyboard.json"))
+
+        flat = [_shot(i, size, 5.0) for i, size in enumerate(
+            ("medium", "ots", "detail", "three_quarter", "wide", "close"), 1)]
+        with self.assertRaisesRegex(cs.StoryboardError, "机械均分"):
+            cs.compile_storyboard(self.story(flat), source=Path("storyboard.json"))
+
+    def test_cli_writes_both_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            payload = self.story([_shot(1, "medium", 4.0), _shot(2, "detail", 3.8)])
+            source = root / "storyboard.json"
+            source.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertEqual(cs.main(["--input", str(source)]), 0)
+            self.assertTrue((root / "video-edit.json").is_file())
+            saved = json.loads((root / "media_jobs.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["style_id"], "kr_manhwa_luxury")
+
+
+if __name__ == "__main__":
+    unittest.main()

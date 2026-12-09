@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -5,9 +6,9 @@ import unittest
 
 from PIL import Image
 
-from promo_pack import plan_shots, video_public_text
+from promo_pack import ledger_dialogue_issues, plan_shots, video_public_text
 import sfx
-from video_edit import camera_frame, compose_audio, cut_frames, read_edit, timing, validate_double_be_sop
+from video_edit import camera_frame, clip_audio_placements, compose_audio, cut_frames, read_edit, timing, validate_double_be_sop
 
 
 class VideoEditTests(unittest.TestCase):
@@ -220,4 +221,35 @@ class VideoEditTests(unittest.TestCase):
         bad_report = validate_double_be_sop(bad_parsed["edit_segments"], bad_counts, 30, sop_mode="story_be_cta")
         self.assertFalse(bad_report["ok"])
         self.assertGreaterEqual(len(bad_report["errors"]), 2)
+
+    def test_j_cut_places_incoming_audio_before_the_picture(self):
+        shots = [
+            {"audio_lead_in": 0, "audio_tail": 0, "cuts": [
+                {"at": 0, "video": "a.mp4", "clip_audio": True, "start": 0, "clip_gain": 1}]},
+            {"audio_lead_in": 0.4, "audio_tail": 0, "cuts": [
+                {"at": 0, "video": "b.mp4", "clip_audio": True, "start": 1, "clip_gain": 1}]},
+        ]
+        placed = clip_audio_placements(shots, [120, 120], 30)
+        self.assertEqual(placed[0][1]["video"], "b.mp4")
+        self.assertAlmostEqual(placed[0][1]["ss"], 1.0)
+        self.assertAlmostEqual(placed[0][1]["dur"], 0.4)
+        self.assertAlmostEqual(placed[0][1]["delay"], 3.6)
+        self.assertAlmostEqual(placed[1][0]["ss"], 1.4)
+        self.assertAlmostEqual(placed[1][0]["delay"], 0)
+
+    def test_ledger_rejects_a_subtitle_that_was_not_regenerated(self):
+        assets = self.dir / "assets"
+        assets.mkdir()
+        spoken = "好……这五年的情分，今天两清。"
+        (assets / "generation_ledger.jsonl").write_text(json.dumps({
+            "output": str(assets / "clip_05.mp4"),
+            "dialogue_sha256": hashlib.sha256(spoken.encode("utf-8")).hexdigest(),
+        }, ensure_ascii=False) + "\n", encoding="utf-8")
+        shots = [{"cuts": [{
+            "video": str(assets / "clip_05.mp4"),
+            "clip_audio": True,
+            "subtitle": "好……这五年的勤奋，今天两清。",
+        }]}]
+        issues = ledger_dialogue_issues(self.dir, shots)
+        self.assertTrue(any("不一致" in item for item in issues))
 

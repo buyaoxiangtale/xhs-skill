@@ -35,7 +35,7 @@ python scripts/promo_pack.py --workdir "作品目录" run
 
 - **电影感叠加与主题一致性**：`video-edit.json` 支持顶层 `theme`（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）与单镜 `context_hook`（上导读），优先调用 Playwright HTML/CSS 透明叠加层渲染无硬框电影字幕、宋体宽字距标题与羽化立绘。
 - **坏结局 + 平台改写冷启动模式（`sop_mode: "be_rewrite"`，兼容 `"double_be_rewrite"`）**：支持 **1 个高冲击坏结局（25–38s）** 或 **2 个递进坏结局（35–45s）**，最终引导观众去 `if_line` 做出好选择/写出好结局。`video-edit.json` 支持段级 `stage`（`hook`/`be`/`be1`/`be2`/`rewrite`/`cta`）、镜头级 `stamp` 印章、`rewind_label` 倒带标识、`rewrite_box` 输入框与 `transition`（`flash_white`/`rewind`），内置 `sfx.py` 音效与安全区（底 22%/右 15%）及节奏自动校验（详见 `../references/double-be-sop.md`）。
-- **全视频互动故事模式（`sop_mode: "story_be_cta"`）**：适用于跨题材全视频驱动宣发短片（推荐 35–55s，上限 60s），采用「首帧锁脸 + H3 原生台词混音（`clip_audio: true`）」演透完整 5 幕故事：前情冲突（`stage: "story"`）→ 关键转折弹出 2–4 个选项故意选错（`stage: "choice"`，`choice_overlay` + `sfx_click.wav`）→ 演完代价与坏结局（`stage: "be"`，`stamp`）→ 结尾自然弹出 `if_line` 毛玻璃引导卡（`stage: "cta"`，`cta_card`），详见 `../references/story-video-sop.md` 与 `examples/story-be-cta-video-edit.example.json`。
+- **全视频互动故事模式（`sop_mode: "story_be_cta"`）**：适用于跨题材全视频驱动宣发短片（推荐 35–55s，上限 60s）。台词和选项只写在 `storyboard.json`，由 `scripts/compile_storyboard.py` 生成 `video-edit.json`。成片保留片段原声，并用 `assets/generation_ledger.jsonl` 的 `dialogue_sha256` 核对字幕。镜长可以不同，段上可设 `audio_lead_in` / `audio_tail` 做 J-cut / L-cut。详见 `../references/story-video-sop.md`。
 - 单篇图文统一 3:4，缩到手机宽度检查人物、动作和文字。竖屏底部与右侧给平台控件留空间。先处理画面运镜，字幕和名牌最后绘制；选封面用完整静帧。
 - 原句、声音、出场人、路线逐镜核对。完整观看有声版和静音版，**必须用 `read_file` 打开 `storyboard.jpg` 与 `covers/cover_1.png` 检查文字是否遮挡人脸、对比度与氛围质感**，再让没读过原作的盲测 Agent 只看成片文字复述动机、变化和结果。记录答错的页或时间，修完再看。review 的亮度与动态指标只能辅助判断。
 - 交付实际使用的封面、图序或视频、标题、正文、话题、目标账号及审核单。账号待定时标记待核对。**发布前须用户看过完整版本并明确同意，任何修改后重新审核。此 skill 只生成本地文件。**

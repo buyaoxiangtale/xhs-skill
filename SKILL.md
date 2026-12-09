@@ -40,6 +40,12 @@ python scripts/compose_screens.py --preflight "本次包目录"
 1. **Gate 1 零背景路人盲测**：用 `invoke_subagent` 发起一次隔离盲测，**只给它看即将上屏的文字（不给原剧本和理解稿）**，让它复述故事、人物关系和卡壳点；若它读不懂或理解跑偏，立即回去重写 `context_hook` 或调整分镜直到通顺。
 2. **Gate 2 多模态视觉自检**：每次导出后必须用 `read_file` 打开 `preview.jpg` 与关键成图（`images/01.png`…）逐张审看：检查文字是否遮挡眼睛/人脸、对比度是否清晰、立绘是否自然融入暗角、版式是否有呼吸感与节奏感、有无伪字。只要发现瑕疵，立即修改 `post.json` 构图/裁切/字号参数重导出并复看，直到视觉完美为止。
 
+全视频故事模式（`sop_mode: "story_be_cta"`）在上面两道之外，下面三道也不能跳过。细则见[全视频故事互动 SOP](references/story-video-sop.md)。
+
+1. **Gate A 资产冻结**：全片只锁一个 `style_id`。角色先出正面全身，再从这张派生正脸、三视图和换装，禁止图生图串联。重复场景先出无人空镜。这些参考图画风、线条和色域一致之后，才允许生成分镜首帧。
+2. **Gate B 抽帧拦截**：8 段视频生成后、烧字幕之前，必须跑 `python scripts/media_gen.py audit-clips --dir assets --output clips_audit_sheet.jpg`，并看这张总览。画风漂移、换脸、僵硬口型、手或道具穿帮、脸掉进底部 22% 或右侧 15%，该镜重抽，不带崩坏片段进剪辑。
+3. **Gate C 成片核对**：`promo_pack.py check` 按 `theme` 使用分档亮度，并核对 `assets/generation_ledger.jsonl` 里的 `dialogue_sha256` 与烧录字幕。台词改了却没重抽视频，机检必须红灯。台词、选项和 Prompt 只写在 `storyboard.json`，用 `python scripts/compile_storyboard.py --input storyboard.json` 生成剪辑稿和生视频清单。
+
 ## 从审核到发布
 
 1. 校样阶段允许账号待定。准备交接时运行 `--preflight`，先处理它列出的待核数字、遗漏的底图文字、模板、账号或平台署名。脚本只核对登记的内容。实际画面美感、嵌字是否漏抄、话题是否存在及平台编辑器计数仍要检查。

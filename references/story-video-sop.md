@@ -1,69 +1,80 @@
-# 全视频驱动「完整故事 → 选错进坏结局 → 结尾弹窗引导」通用 SOP（`story_be_cta`）
+# 全视频故事 SOP（`story_be_cta`）
 
-> **核心公式**：`前情铺垫与冲突爆发（全动态视频）` → `关键转折弹出 2–3 个选项，故意选错` → `演完选错代价与坏结局（BAD END）` → `结尾自然弹出 if_line 引导卡（可选配悬念尾镜）`。
-> **核心理念**：观众先看进一个完整的故事并真正共情主角的付出与委屈，再在最关键的转折点亲眼看见“明明有好选项，为什么偏偏选了最憋屈的那一个”，最后在坏结局落槌的瞬间产生强烈的改写冲动，自然承接到 `if_line` 平台。
+目标只有五个：画风不飘、人脸不换、动作不诡异、前后镜接得上、台词和字幕是同一句。
 
----
+结构仍是：完整故事 → 关键处故意选错 → 演完坏结局 → 结尾弹出 `if_line` 引导卡。推荐 35–55 秒，上限 60 秒。前 3 秒不出现 Logo 和产品名。
 
-## 一、适用场景与节奏蓝图（推荐 35–55 秒，硬上限 60 秒）
+## 一、单一数据源
 
-适用于所有强戏剧冲突或抉择向题材：**豪门复仇 / 契约婚姻、悬疑推理、古风权谋、无限流生存、校园/职场逆袭、恋爱攻略**。
+台词、选项、印章、引导卡、镜长和 Prompt 只写在工作目录的 `storyboard.json`。顶层只有一个 `style_id`。
 
-| 幕次 | `stage` | 时间占比 | 叙事任务 | 画面与声音要求 |
-| --- | --- | --- | --- | --- |
-| **第一幕：建人设与共情** | `story` | 20%–30% | 交代主角是谁、付出了什么、或手握什么隐藏底牌 | **前 3 秒零 Logo、零产品名、零弹窗**；全动态视频 + 原生对白/环境声 |
-| **第二幕：冲突爆发** | `story` | 20%–25% | 对立面登场挑衅、背叛或危机压顶，把矛盾推到临界点 | 保持人物跨镜一致性；底部电影字幕，上部留白不压脸 |
-| **第三幕：关键抉择（故意选错）** | `choice` | 10%–15% | 主角动摇瞬间，同一镜头切两态：`selected: null` 展示 2–3 个选项（2.5s）→ `selected: 0` + `sfx_click.wav` 故意高亮选错 | 选项 ≤ 14 字，一眼扫完；理想/反杀选项放在未选态留作遗憾钩子 |
-| **第四幕：选错代价与坏结局** | `story` → `be` | 25%–30% | 演出选错后的惨痛后果、真相背刺，最后在绝境定格盖章 `BAD END` | `be` 段尽量不早于 18s 开始；配 `flash_white` + `sfx_impact.wav` 落印章 |
-| **第五幕：尾声悬念 + `if_line` 弹窗** | `cta` | 12%–18% | 坏结局之后（可切 1 镜反转悬念角色/物件动态画面），底部安全区弹出毛玻璃 `cta_card` | **绝不演完好结局**；只提示「去 `if_line` 重选或写下你的剧情」 |
+```powershell
+python scripts/compile_storyboard.py --input "作品目录/storyboard.json"
+```
 
----
+它写出同目录的 `video-edit.json` 和 `media_jobs.json`。不要手改剪辑稿里的字幕去迁就另一份 Prompt。
 
-## 二、首帧锁脸 + 全视频驱动标准生产流水线（`100%` 动态视频）
+画风预设在 `config/visual_styles.json`。`media_gen.py` 会在请求前拼上该画风的正向锁和排除词。分镜 Prompt 里禁止再写另一套画风的词。例如锁了 `kr_manhwa_luxury` 时，不能写 `photorealistic`、`DSLR`、`bokeh`、`porcelain skin`。
 
-为了避免纯文生视频跨镜头换脸、也彻底消除“静图 Ken Burns 放大像 PPT”的割裂感，统一采用以下四步流水线：
+## 二、五步资产流水线
 
-### Step 1：按题材定义视觉圣经与主角锚点（8188 `t2i`）
-1. 在英文提示词开头先锁定**统一画风**（例如：`high-budget anime movie key visual, refined Korean manhwa luxury aesthetic, delicate luminous facial features, tasteful haute couture attire, dramatic film lighting`）与**全程禁字尾缀**（`no text, no letters, no numbers, no watermark, no speech bubbles`）。
-2. 为每个核心角色生成 1 张正面/半身定妆锚点图（`assets/ref_<角色>.png`），落盘即用 `read_file` 做颜值与服化道验收；不满意立即加 `--seed <新整数> --overwrite` 重抽，**人物颜值与服装定型后再进分镜**。
+1. **定妆全身** `ref_<name>_full.png`：浅灰纯色背景、正面平光、自然站立、不拿道具。用 `t2i`。Gate A 确认这张脸可以继续用，再往下做。
+2. **正脸** `ref_<name>_face.png`：只参考全身锚点，锁五官、瞳色、发型和固定配饰。
+3. **三视图** `ref_<name>_turnaround.png`：只参考全身锚点。正面、90° 侧面、背面等高并排。Prompt 写明 `no labels, no arrows, no annotations, plain solid background`。
+4. **换装** `ref_<name>_outfit_<tag>.png`：同时参考全身和正脸。湿风衣、办公室西装这类换装必须先单独出图。禁止在同一张复杂场景里又换装又换景。
+5. **空镜和道具**：每个会重复出现的场景先出无人空镜 `bg_<scene>.png`。同一场的镜头都把这张空镜放进 `--ref`。跨镜道具写在 `storyboard.json` 的 `props` 里，编译时会附进该镜的生成清单。
 
-### Step 2：逐镜生成锁脸首帧（8188 `edit`）
-1. 以对应角色锚点图作为 `--ref`，在提示词用 `<ref_image_0>` 锁住长相、发型与服装，只描述这一镜的新机位、表情、动作和环境光影：
-   ```powershell
-   python scripts/media_gen.py edit `
-     --ref "work/作品名/assets/ref_hero.png" `
-     --prompt "In <ref_image_0>, place the same character in a rain-drenched financial street at midnight, holding a wet document folder, bowed head with tearful eyes. Keep her exact face, hairstyle and outfit. Full-bleed vertical 9:16, no black bars, no text." `
-     --width 864 --height 1536 --seed 102 `
-     --output "work/作品名/assets/frame_06.png"
-   ```
-2. 逐张用 `read_file` 验收首帧（检查无黑边、无多手指、无伪字、构图在 9:16 底部 22% 安全区上方留出脸部空间）。
+派生图只参考最初的正面全身，禁止用上一张派生图再去生下一张，以免一张张漂走。
 
-### Step 3：逐镜生成 H3 原生有声动态视频（8189 `video`）
-1. 把验收过的首帧喂给 `--first-frame`，用英文写清**镜头运动 + 动作幅度 + 角色原生中文台词 + 环境声效**：
-   ```powershell
-   python scripts/media_gen.py video `
-     --first-frame "work/作品名/assets/frame_04.png" `
-     --prompt "2D anime movie CG, vertical 9:16. Close-up of the dark-haired woman gripping a fountain pen with trembling fingers, signing the paper and placing her ring on the table. She looks up with restrained tears and says in Mandarin Chinese: 「好……这五年情分，今天两清。」 Ambient sound: crisp pen scratching paper and soft metallic ring clink." `
-     --preset final --seed 204 `
-     --output "work/作品名/assets/clip_04.mp4"
-   ```
-2. **重要操作规范（防 SSH 握手限流）**：
-   - 批量生图/视频前，先用 `python scripts/media_gen.py sync-workflows` 单次拉取工作流到本地 `~/.xhs-vn-post/workflows/`；
-   - 开启**唯一一条持久 SSH 隧道**（`ssh -N -L 8188:127.0.0.1:8188 -L 8189:127.0.0.1:8189 <host>`），在 `~/.xhs-vn-post/media.local.json` 中切换 `"transport": "http"` 顺序跑完所有镜头；全部完成后关闭隧道并恢复 `"transport": "ssh"`。
-3. **落盘即检**：用 `sfx.probe()` 确认每段 `.mp4` 实测时长（通常 `5.1s` 左右），后续在 `video-edit.json` 中使用该视频的切点总时长务必 `<= 实测时长 - 0.3s`（若同一镜需要展示到结尾弹窗留白，可用前半段动态视频 + 末帧静帧或慢放/缩短）。抽中间帧用 `read_file` 核查人物口型与五官无崩坏。
+生图可以用 ComfyUI，也可以把 `image.provider` 设为 `openai`，用 `gpt-image-2.6-sunburst`（定稿 `quality=high`）或 `gpt-image-2.6-flare`（草稿）。`--ref` 可以重复。单人镜头传正脸、服装和空镜；双人镜头再加第二张脸，并把 `--complexity` 设为 `high`。Prompt 按顺序写清每张图的职责：`Image 1 is Character A... Image 2 is Character B... Image 3 defines the room.`
 
-### Step 4：用 `video-edit.json` 合成与原生混音
-1. 顶层配置 `"sop_mode": "story_be_cta"`；
-2. 每镜指定 `"video": "assets/clip_xx.mp4"`、`"clip_audio": true`（保留 H3 原生台词与环境声）、`"subtitle"` 与 `"speaker"`；
-3. 关键转折段（`stage: "choice"`）在同一个视频镜头内按 `at: 0`（`selected: null`）和 `at: 0.55`（`selected: 0` + `sfx_click.wav`）切换状态，实现零剪辑跳帧的丝滑互动选错效果；
-4. 运行 `promo_pack.py --workdir <目录> run` 自动完成混音、BGM 自动避让（ducking）、Playwright 高质感字幕/弹窗叠加与机检。
+每次 `t2i` / `edit` / `video` 成功后，都在输出目录追加 `generation_ledger.jsonl`，记下实际发出的 Prompt、参考图哈希、`--dialogue` 和种子。
 
----
+## 三、景别、口型和动作
 
-## 三、交付前双门禁检查清单
+40 秒、8 镜里，正脸或近景开口最多 2 镜，只留给最重的两句。其余镜头用这些景别：
 
-- [ ] **Gate 1 零背景路人盲测**：只把全部镜头的 `subtitle`、`choice_overlay`、`stamp` 和 `cta_card` 发给隔离盲测 subagent，确认陌生人能复述完整起承转合、明白为什么选错很憋屈，并有去 `if_line` 改写的冲动。
-- [ ] **Gate 2 视觉与音轨检查**：
-  - [ ] 使用 `read_file` 检查 `storyboard.jpg` 与 `review_sheet.jpg`：人物颜值统一、面部零遮挡、`choice_overlay` 与 `cta_card` 避开 9:16 底部 22% 与右侧 15% 平台 UI 遮挡区。
-  - [ ] 实际试听 `promo.mp4`：H3 原生台词吐字清晰、音量均衡、BGM 不会压过人声、坏结局与点击音效踩点准确。
-  - [ ] `promo_pack.py check` 全绿，且无任何未在 `number_notes` 登记的孤立数字。
+- 3/4 侧脸中景
+- 过肩镜头：说话人的背或侧影，加上听的人的反应
+- 手、笔、戒指、文件夹、酒杯的局部，台词用画外音
+
+禁止连续两镜用同一个 `shot_size`。编译脚本会拒绝。
+
+首帧只画动作开始前的那一瞬间。不要在首帧里写“正在签字”“刚把戒指放下”“正在甩协议”。
+
+一个镜头只做一个单向动作，按「起点 → 这一下动作 → 终点」写。发型、耳环、衣领、光影是不变量。眼神、抬头、轻推文件才是变量。不要在 5 秒里塞两套复杂的手部动作。
+
+同场景的下一镜，用上一镜尾帧续上：
+
+```powershell
+python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail --output assets/frame_04_tail.png
+```
+
+把这张图作为下一镜的 `--ref` 或 `--first-frame`。工作流配了 `last_frame_node` 时，还可以给 `video` 加 `--last-frame`，锁住动作终点。
+
+换了时间和地点时，要么改成同一晚、同一色温的空间，要么在切过来之前加不超过一行的时间标，并给 0.3 秒叠黑。
+
+## 四、镜长和声画衔接
+
+不要把全片切成 8 段一模一样的 5 秒。挑衅和反转用 3.2–4.2 秒，抉择、酝酿和结尾悬念用 4.8–5.8 秒。6 镜以上如果镜长全相同，编译直接报错。
+
+`video-edit.json` 的段上可以写：
+
+- `audio_lead_in`：本段原声提前进入上一段结尾（J-cut），例如暴雨声提前 0.4 秒
+- `audio_tail`：本段原声在下一段画面开头再留一点（L-cut）
+
+第一段不能 lead-in，最后一段不能 tail。
+
+## 五、三道门禁
+
+**Gate A。** 全身、正脸、三视图、换装和空镜齐了，并且看起来是同一套线、同一套颜色之后，才生成分镜首帧。
+
+**Gate B。** 片段都落盘、还没烧字幕时：
+
+```powershell
+python scripts/media_gen.py audit-clips --dir "作品目录/assets" --output "作品目录/clips_audit_sheet.jpg"
+```
+
+逐镜看画风、是不是同一张脸、口型是否发僵、手指和道具有没有长错、脸和关键动作有没有掉进底部 22% 或右侧 15%。有一镜不合格就重抽这一镜。
+
+**Gate C。** `promo_pack.py review` 按 `theme` 定亮度线：`noir_cinema` 38、`cyber_pop` 42、`ethereal_fantasy` 46、`editorial_magazine` 48、`warm_healing` 55。主体中部区域用同一条线。`check` 用账本里的 `dialogue_sha256` 对烧录字幕。对不上就红灯，先改 `storyboard.json` 再重抽该镜，然后重新编译。

@@ -12,7 +12,17 @@
     "local_workflows_dir": ""
   },
   "image": {
+    "provider": "comfyui",
     "port": 8188,
+    "openai": {
+      "base_url": "https://api.openai.com",
+      "api_key": "",
+      "default_model": "gpt-image-2.6-sunburst",
+      "draft_model": "gpt-image-2.6-flare",
+      "default_size": "1024x1536",
+      "default_quality": "high",
+      "default_complexity": "medium"
+    },
     "t2i": {
       "workflow": "workflows/flux3_klein_t2i.json",
       "prompt_node": "4",
@@ -49,6 +59,8 @@
       "save_node": "14",
       "first_frame_node": "15",
       "first_frame_field": "first_frame",
+      "last_frame_node": "16",
+      "last_frame_field": "last_frame",
       "default_prefix": "cg/gen",
       "seed_node": "9",
       "seed_field": "noise_seed",

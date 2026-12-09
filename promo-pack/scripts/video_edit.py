@@ -120,7 +120,8 @@ def read_edit(path, pack):
     result = []
     for i, segment in enumerate(segments, 1):
         where = f"段 {i}"
-        fields(segment, {"scene", "purpose", "seconds", "tail", "music", "effects", "shots", "stage"}, where)
+        fields(segment, {"scene", "purpose", "seconds", "tail", "music", "effects", "shots", "stage",
+                         "audio_lead_in", "audio_tail"}, where)
         stage = segment.get("stage")
         if stage is not None and stage not in {"hook", "story", "choice", "be", "be1", "be2", "rewrite", "cta"}:
             raise ValueError(f"{where}.stage 仅支持 hook / story / choice / be / be1 / be2 / rewrite / cta")
@@ -142,6 +143,12 @@ def read_edit(path, pack):
             raise ValueError(f"{where} 无配音，请用 seconds 定时长")
         seconds = number(segment.get("seconds", origin.get("seconds", 1.5)), .2, 60, f"{where}.seconds")
         tail = number(segment.get("tail", .2), 0, 4, f"{where}.tail")
+        audio_lead_in = number(segment.get("audio_lead_in", 0), 0, 1.5, f"{where}.audio_lead_in")
+        audio_tail = number(segment.get("audio_tail", 0), 0, 1.5, f"{where}.audio_tail")
+        if audio_lead_in and i == 1:
+            raise ValueError(f"{where} 是第一段，不能设置 audio_lead_in")
+        if audio_tail and i == len(segments):
+            raise ValueError(f"{where} 是最后一段，不能设置 audio_tail")
         bed = number(segment.get("music", 1 if music else 0), 0, 1, f"{where}.music")
         if bed and not music:
             raise ValueError(f"{where} 指定配乐电平时须提供 music 文件")
@@ -230,7 +237,8 @@ def read_edit(path, pack):
                          "cta_card": cta_card, "transition": transition})
         result.append({**origin, "kind": "edit", "scene": index, "purpose": purpose, "stage": stage,
                        "audio": voice["path"] if voice else None, "voice_text": voice["text"] if voice else "",
-                       "seconds": seconds, "tail": tail, "music_level": bed, "effects": effects, "cuts": cuts})
+                       "seconds": seconds, "tail": tail, "music_level": bed, "effects": effects, "cuts": cuts,
+                       "audio_lead_in": audio_lead_in, "audio_tail": audio_tail})
     for target, stream in sorted(assets):
         if stream == "image":
             with Image.open(target) as im:
@@ -280,12 +288,47 @@ def cut_frames(shot, count):
     return zip(shot["cuts"], positions, positions[1:])
 
 
+def clip_audio_placements(shots, counts, fps):
+    """Place clip audio, including J-cut lead-in and L-cut tail overlap."""
+    durations = [count / fps for count in counts]
+    placements = [[] for _ in shots]
+    for index, shot in enumerate(shots):
+        lead = float(shot.get("audio_lead_in") or 0)
+        tail = float(shot.get("audio_tail") or 0)
+        for cut, begin, end in cut_frames(shot, counts[index]):
+            if not (cut.get("video") and cut.get("clip_audio")):
+                continue
+            local_start = begin / fps
+            local_dur = (end - begin) / fps
+            gain = cut.get("clip_gain", 1.0)
+            ss0 = float(cut.get("start") or 0)
+            placements[index].append({
+                "video": cut["video"], "ss": ss0 + lead, "dur": local_dur,
+                "delay": local_start, "gain": gain,
+            })
+            if lead > 0:
+                prev = durations[index - 1]
+                if lead >= prev:
+                    raise ValueError("audio_lead_in 必须短于上一段")
+                placements[index - 1].append({
+                    "video": cut["video"], "ss": ss0, "dur": lead,
+                    "delay": prev - lead, "gain": gain,
+                })
+            if tail > 0:
+                placements[index + 1].append({
+                    "video": cut["video"], "ss": ss0 + local_dur, "dur": tail,
+                    "delay": 0, "gain": gain,
+                })
+    return placements
+
+
 def compose_audio(shots, counts, fps, music, tmp):
     segments = []
     elapsed = 0
     music_seconds = sfx.audio_duration(music) if music else 0
     music_db = sfx.audio_loudness(music)[1] if music else 0
     clip_db_cache = {}
+    placements = clip_audio_placements(shots, counts, fps)
     for i, (shot, count) in enumerate(zip(shots, counts)):
         duration = count / fps
         voice = shot.get("audio")
@@ -297,29 +340,26 @@ def compose_audio(shots, counts, fps, music, tmp):
             args += ["-i", voice]
             lanes.append("[1:a]")
             spoken_levels.append(sfx.audio_loudness(voice)[1])
-        for cut, begin, end in cut_frames(shot, count):
-            if cut.get("video") and cut.get("clip_audio"):
-                cut_dur = (end - begin) / fps
-                fade_c = min(0.025, cut_dur / 4)
-                delay_ms = round(begin / fps * 1000)
-                idx = len(args) // 2 if "-stream_loop" not in args else None
-                # Count actual -i inputs reliably by tracking input index.
-                in_idx = sum(1 for tok in args if tok == "-i")
-                args += ["-ss", f"{cut['start']:.5f}", "-t", f"{cut_dur:.6f}", "-i", cut["video"]]
-                fade_out_st = max(0.0, cut_dur - fade_c)
-                filters.append(
-                    f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                    f"volume={cut['clip_gain']:.4f},"
-                    f"afade=t=in:st=0:d={fade_c:.4f},"
-                    f"afade=t=out:st={fade_out_st:.5f}:d={fade_c:.4f},"
-                    f"adelay={delay_ms}|{delay_ms}[ca{in_idx}]"
-                )
-                lanes.append(f"[ca{in_idx}]")
-                vpath = cut["video"]
-                if vpath not in clip_db_cache:
-                    has_snd, mean_db = sfx.audio_loudness(vpath)
-                    clip_db_cache[vpath] = mean_db if has_snd else -24.0
-                spoken_levels.append(clip_db_cache[vpath])
+        for piece in placements[i]:
+            cut_dur = piece["dur"]
+            fade_c = min(0.025, cut_dur / 4)
+            delay_ms = round(piece["delay"] * 1000)
+            in_idx = sum(1 for tok in args if tok == "-i")
+            args += ["-ss", f"{piece['ss']:.5f}", "-t", f"{cut_dur:.6f}", "-i", piece["video"]]
+            fade_out_st = max(0.0, cut_dur - fade_c)
+            filters.append(
+                f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"volume={piece['gain']:.4f},"
+                f"afade=t=in:st=0:d={fade_c:.4f},"
+                f"afade=t=out:st={fade_out_st:.5f}:d={fade_c:.4f},"
+                f"adelay={delay_ms}|{delay_ms}[ca{in_idx}]"
+            )
+            lanes.append(f"[ca{in_idx}]")
+            vpath = piece["video"]
+            if vpath not in clip_db_cache:
+                has_snd, mean_db = sfx.audio_loudness(vpath)
+                clip_db_cache[vpath] = mean_db if has_snd else -24.0
+            spoken_levels.append(clip_db_cache[vpath])
         for cue in shot["effects"]:
             in_idx = sum(1 for tok in args if tok == "-i")
             args += ["-i", cue["path"]]

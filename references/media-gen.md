@@ -33,7 +33,15 @@ python scripts/media_gen.py doctor
 
 ## 二、常用命令（`t2i` / `edit` / `video`）
 
-> 所有生成命令均支持可选 `--seed <非负整数>`，用于固定或重抽单镜颜值、动作与口型。
+> 所有生成命令均支持可选 `--seed <非负整数>`、`--style-id`、`--shot-id` 和 `--dialogue`。`--style-id` 从 `config/visual_styles.json` 注入画风锁，并拒绝 Prompt 里的跨画风词。成功后在输出文件同一目录追加 `generation_ledger.jsonl`。
+
+把 `image.provider` 设为 `openai` 后，`t2i` / `edit` 走 `image.openai`（默认模型 `gpt-image-2.6-sunburst`，草稿模型 `gpt-image-2.6-flare`）。`api_key` 留在外置私有配置或 `${XHS_IMAGE_API_KEY}`，不要写入仓库。`edit` 的 `--ref` 可以重复，按顺序作为 `image[]` 上传。默认 `provider` 仍是 `comfyui`。
+
+```powershell
+python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail --output assets/frame_04_tail.png
+python scripts/media_gen.py video --first-frame assets/frame_05.png --last-frame assets/frame_05_end.png --prompt-file v5.txt --dialogue "好……这五年的情分，今天两清。" --output assets/clip_05.mp4
+python scripts/media_gen.py audit-clips --dir assets --output clips_audit_sheet.jpg
+```
 
 ### 1. 文生图（`t2i`，`:8188`）
 宽高须为 **32 的倍数**（默认 `864×1536` 适合竖版底图，也可指定 `960×1280` 严格 3:4）：

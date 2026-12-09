@@ -1,0 +1,43 @@
+{
+  "style_id": "kr_manhwa_luxury",
+  "theme": "noir_cinema",
+  "sop_mode": "story_be_cta",
+  "lang": "zh",
+  "accent": "#d4b88c",
+  "comment_seed": "如果是你，这一步会选哪个？",
+  "props": [
+    {"id": "folder", "appearance": "one cream acquisition folder, no readable text"}
+  ],
+  "shots": [
+    {
+      "id": "V1",
+      "stage": "story",
+      "purpose": "中景交代她在等",
+      "shot_size": "medium",
+      "seconds": 4.2,
+      "video": "assets/clip_01.mp4",
+      "speaker": "",
+      "subtitle": "",
+      "lip_sync": false,
+      "refs": ["assets/ref_evelyn_face.png", "assets/bg_dining_night.png"],
+      "prop_ids": ["folder"],
+      "prompt_frame": "She sits at the table before closing the folder.",
+      "prompt_video": "She closes the folder once and looks toward the door."
+    },
+    {
+      "id": "V5",
+      "stage": "story",
+      "purpose": "局部签字，台词用画外音",
+      "shot_size": "detail",
+      "seconds": 5.2,
+      "video": "assets/clip_05.mp4",
+      "speaker": "Evelyn",
+      "subtitle": "好……这五年的情分，今天两清。",
+      "lip_sync": false,
+      "refs": ["assets/frame_04_tail.png"],
+      "prop_ids": ["folder"],
+      "prompt_frame": "Her hand holds the pen just above the paper.",
+      "prompt_video": "The pen completes one stroke and the ring is set down. She says in Mandarin Chinese: 「好……这五年的情分，今天两清。」"
+    }
+  ]
+}

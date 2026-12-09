@@ -776,6 +776,41 @@ def video_public_text(shots):
                         yield f"{cut_where}弹窗", cc[key]
 
 
+def ledger_dialogue_issues(wd: Path, shots: list) -> list[str]:
+    """Fail when a burned subtitle no longer matches the clip's generation ledger."""
+    import hashlib
+    ledger = wd / "assets" / "generation_ledger.jsonl"
+    latest: dict[str, dict] = {}
+    if ledger.is_file():
+        for line in ledger.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            name = Path(str(row.get("output") or "")).name
+            if name:
+                latest[name] = row
+    issues = []
+    seen: set[str] = set()
+    for shot in shots:
+        for cut in shot.get("cuts") or []:
+            subtitle = (cut.get("subtitle") or "").strip()
+            video = cut.get("video")
+            if not subtitle or not video or not cut.get("clip_audio"):
+                continue
+            name = Path(str(video)).name
+            if name in seen:
+                continue
+            seen.add(name)
+            row = latest.get(name)
+            if row is None:
+                issues.append(f"{name} 没有生成账本")
+                continue
+            expect = hashlib.sha256(subtitle.encode("utf-8")).hexdigest()
+            if row.get("dialogue_sha256") != expect:
+                issues.append(f"{name} 字幕与生成时台词不一致")
+    return issues
+
+
 def cmd_check(args) -> int:
     wd = Path(args.workdir).resolve()
     pack = read_pack(wd)
@@ -836,6 +871,9 @@ def cmd_check(args) -> int:
     brand = pack.get("brand") or {}
     # 声画同步：有配音原文的镜头，字幕必须就是配音那句
     shots = load_json(wd / "shots.json", default=[]) if (wd / "shots.json").exists() else []
+    if pack.get("sop_mode") == "story_be_cta":
+        issues = ledger_dialogue_issues(wd, shots)
+        chk("台词账本 dialogue_sha256", not issues, " / ".join(issues))
     if pack.get("story_digest"):
         chk("理解稿与分镜版本一致", shots == plan_shots(pack))
     if pack.get("story_post"):
@@ -1013,6 +1051,13 @@ def cmd_make_dist(args) -> int:
 # ---------------------------------------------------------------- review
 
 LAPLACIAN = ImageFilter.Kernel((3, 3), [0, 1, 0, 1, -4, 1, 0, 1, 0], scale=1)
+THEME_BRIGHTNESS_FLOOR = {
+    "noir_cinema": 38,
+    "warm_healing": 55,
+    "editorial_magazine": 48,
+    "ethereal_fantasy": 46,
+    "cyber_pop": 42,
+}
 
 
 def _edge_fill_score(gray: "Image.Image") -> float:
@@ -1051,7 +1096,10 @@ def _frame_metrics(im: "Image.Image", prof: dict) -> dict:
         dark = sum(hist[:85]) / total
         bright = sum(hist[170:]) / total
         text_contrast = dark + bright  # 双峰=文字清晰
+    sw, sh = gray.size
+    subject = gray.crop((int(sw * 0.18), int(sh * 0.16), int(sw * 0.82), int(sh * 0.70)))
     return {"fullness": fullness, "brightness": st.mean[0],
+            "subject_brightness": ImageStat.Stat(subject).mean[0],
             "contrast": st.stddev[0], "text_contrast": text_contrast}
 
 
@@ -1092,10 +1140,15 @@ def cmd_review(args) -> int:
         diffs.append(ImageStat.Stat(d).mean[0])
     motion_score = sum(diffs) / len(diffs) if diffs else 0
     avg = lambda k: sum(m[k] for m in metrics) / len(metrics) if metrics else 0
+    theme_id = pack.get("edit_theme") or pack.get("theme") or "noir_cinema"
+    if isinstance(theme_id, dict):
+        theme_id = theme_id.get("id") or "noir_cinema"
+    bright_floor = THEME_BRIGHTNESS_FLOOR.get(str(theme_id), 55)
     checks = [
         ("满屏率（顶部行清晰度比，补边突变检测）", avg("fullness"),
          0.22, "画面顶部像补的模糊边：成品图镜头改 bg_cover 满屏，或换竖版素材"),
-        ("画面亮度", avg("brightness"), 55, "整体太暗：换亮背景或降低暗角强度"),
+        ("画面亮度", avg("brightness"), bright_floor, f"整体低于 {theme_id} 的亮度线：提亮主体或降低暗角"),
+        ("画面主体亮度", avg("subject_brightness"), bright_floor, "人物和动作所在的中部区域太暗"),
         ("画面对比度", avg("contrast"), 26, "画面发灰：背景图本身对比不足，或雾化效果过头"),
         ("对话框文字双峰（可读性）", avg("text_contrast"), 0.12, "字幕不清晰：字号/对比不足，检查对话框底色透明度"),
         ("动态感（相邻帧差）", motion_score, 1.2, "像 PPT：检查 pan/粒子/心跳是否生效，或镜头全是静态"),
@@ -1111,9 +1164,8 @@ def cmd_review(args) -> int:
             red.append((name, fix))
         lines.append(f"| {name} | {val:.2f} | ≥{floor} | {'✅' if ok else '❌'} |")
     if pack.get("edit_segments"):
-        lines += ["", "按剪辑稿核对亮度、画幅和节奏；表内阈值是参考。查看 storyboard.jpg 与剪辑时间表逐镜复核。"]
-        red = []
-    elif red:
+        lines += ["", f"亮度按 theme={theme_id} 分档，及格线 {bright_floor}。查看 storyboard.jpg 与剪辑时间表逐镜复核。"]
+    if red:
         lines += ["", "## 红灯与修复建议", ""]
         lines += [f"- ❌ **{n}**：{f}" for n, f in red]
     else:

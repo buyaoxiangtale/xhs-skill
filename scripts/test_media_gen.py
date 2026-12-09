@@ -234,6 +234,72 @@ class MediaGenTests(unittest.TestCase):
             self.assertTrue((root / "workflows" / "h3_t2v.json").is_file())
             self.assertTrue((root / "workflows" / "flux3_klein_t2i.json").is_file())
 
+    def test_style_lock_ledger_and_openai_refs(self):
+        with self.assertRaises(mg.MediaGenError):
+            mg.apply_style_lock("a photorealistic glass office", "kr_manhwa_luxury", kind="image")
+        locked = mg.apply_style_lock("she looks toward the door", "kr_manhwa_luxury", kind="video")
+        self.assertIn("Korean manhwa", locked)
+        self.assertIn("Avoid:", locked)
+        self.assertEqual(mg.apply_style_lock("keep my words", "custom", kind="image"), "keep my words")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref_a = root / "face.png"
+            ref_b = root / "room.png"
+            ref_a.write_bytes(b"A")
+            ref_b.write_bytes(b"B")
+            body, _ = mg.build_openai_multipart(
+                [("model", "gpt-image-2.6-sunburst"), ("prompt", "two people")],
+                [("image[]", ref_a), ("image[]", ref_b)],
+            )
+            self.assertEqual(body.count(b'name="image[]"'), 2)
+            self.assertLess(body.find(b"face.png"), body.find(b"room.png"))
+
+            fake = _FakeTransport(
+                workflows={"workflows/flux3_klein_t2i.json": self.t2i_wf},
+                outputs={"image": b"PNG_OUT"},
+            )
+            spoken = "好……这五年的情分，今天两清。"
+            out = root / "clip.png"
+            res = mg.run_t2i(
+                self.example, root / "m.json", [], prompt="candle light", output=out,
+                transport=fake, style_id="kr_manhwa_luxury", shot_id="V5", dialogue=spoken, seed=7,
+            )
+            self.assertEqual(res["dialogue_sha256"], mg.dialogue_sha256(spoken))
+            ledger = (root / "generation_ledger.jsonl").read_text(encoding="utf-8")
+            self.assertIn("kr_manhwa_luxury", ledger)
+            self.assertIn(spoken, ledger)
+            sent = fake.submitted[-1][1]["prompt"]["4"]["inputs"]["text"]
+            self.assertIn("Korean manhwa", sent)
+
+            with self.assertRaises(mg.MediaGenError):
+                mg.run_edit(
+                    self.example, root / "m.json", [], refs=[ref_a, ref_b],
+                    prompt="two people", output=root / "edit.png", transport=fake,
+                )
+
+    def test_extract_frame_and_audit_sheet(self):
+        ffmpeg = __import__("shutil").which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg missing")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clip = root / "clip_01.mp4"
+            made = __import__("subprocess").run(
+                [ffmpeg, "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.6",
+                 "-pix_fmt", "yuv420p", str(clip)],
+                capture_output=True, timeout=30,
+            )
+            if made.returncode != 0:
+                self.skipTest("ffmpeg lavfi unavailable")
+            frame = root / "tail.png"
+            extracted = mg.extract_frame(clip, "tail", frame)
+            self.assertTrue(frame.is_file())
+            self.assertGreater(extracted["at"], 0)
+            sheet = mg.audit_clips(root, root / "clips_audit_sheet.jpg")
+            self.assertEqual(sheet["clips"], ["clip_01.mp4"])
+            self.assertTrue((root / "clips_audit_sheet.jpg").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

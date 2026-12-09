@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 from copy import deepcopy
+from datetime import datetime
+import hashlib
 import json
 import mimetypes
 import os
@@ -28,6 +30,8 @@ import uuid
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_CONFIG = REPO_ROOT / "config" / "media.example.json"
+STYLES_PATH = REPO_ROOT / "config" / "visual_styles.json"
+OPENAI_SIZES = {"1024x1024", "1024x1536", "1536x1024", "auto"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".gif"}
 _PLACEHOLDER_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -135,6 +139,10 @@ def collect_secrets(cfg: dict[str, Any]) -> list[str]:
                 secrets.append(parsed.username)
             if parsed.password:
                 secrets.append(parsed.password)
+    openai = ((cfg.get("image") or {}).get("openai") or {})
+    key = openai.get("api_key")
+    if isinstance(key, str) and key.strip():
+        secrets.append(key.strip())
     return sorted({s for s in secrets if len(s) >= 3}, key=len, reverse=True)
 
 
@@ -265,6 +273,7 @@ def patch_video_workflow(
     prefix: str,
     spec: dict[str, Any],
     first_frame_name: str | None = None,
+    last_frame_name: str | None = None,
     seed: int | None = None,
 ) -> dict[str, Any]:
     validate_multiple_of_32(width, "width")
@@ -285,6 +294,14 @@ def patch_video_workflow(
     if first_frame_name:
         wf[ff_node] = {"class_type": "LoadImage", "inputs": {"image": first_frame_name}}
         wf[p_node]["inputs"][ff_field] = [ff_node, 0]
+    if last_frame_name:
+        lf_node = spec.get("last_frame_node")
+        if not lf_node:
+            raise MediaGenError("当前视频工作流未配置 last_frame_node，无法使用 --last-frame")
+        lf_node = str(lf_node)
+        lf_field = str(spec.get("last_frame_field", "last_frame"))
+        wf[lf_node] = {"class_type": "LoadImage", "inputs": {"image": last_frame_name}}
+        wf[p_node]["inputs"][lf_field] = [lf_node, 0]
     wf[out_node]["inputs"]["filename_prefix"] = prefix
     _apply_seed(wf, spec, seed, "9", "noise_seed")
     return {"prompt": wf}
@@ -590,6 +607,284 @@ def run_doctor(cfg: dict[str, Any], cfg_path: Path, secrets: list[str], transpor
     }
 
 
+def image_provider(cfg: dict[str, Any]) -> str:
+    provider = str((cfg.get("image") or {}).get("provider") or "comfyui")
+    if provider not in {"comfyui", "openai"}:
+        raise MediaGenError("image.provider 仅支持 comfyui 或 openai")
+    return provider
+
+
+def load_visual_styles(path: Path | None = None) -> dict[str, Any]:
+    target = path or STYLES_PATH
+    if not target.is_file():
+        raise MediaGenError("找不到画风预设 config/visual_styles.json")
+    data = json.loads(target.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or not data:
+        raise MediaGenError("画风预设必须是非空对象")
+    return data
+
+
+def dialogue_sha256(text: str) -> str:
+    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def apply_style_lock(prompt: str, style_id: str | None, *, kind: str) -> str:
+    """Prepend the work's single style lock. Reject cross-style words in the shot prompt."""
+    if not style_id:
+        return prompt
+    styles = load_visual_styles()
+    style = styles.get(style_id)
+    if not isinstance(style, dict):
+        raise MediaGenError(f"未知画风 style_id：{style_id}")
+    lowered = prompt.lower()
+    hits = [word for word in style.get("forbidden_in_prompt") or [] if str(word).lower() in lowered]
+    if hits:
+        raise MediaGenError(f"分镜 Prompt 混入了与画风 {style_id} 冲突的词：{', '.join(hits)}")
+    positive = str(style.get("positive_lock") or "").strip()
+    negative = str(style.get("negative_lock") or "").strip()
+    if not positive and not negative:
+        return prompt
+    prefix = str(style.get("video_prefix") or "") if kind == "video" else ""
+    locked = f"{prefix}{positive}. {prompt}"
+    if negative:
+        locked += f". Avoid: {negative}."
+    return locked
+
+
+def _append_ledger(dest: Path, row: dict[str, Any]) -> Path:
+    ledger = dest.parent / "generation_ledger.jsonl"
+    line = json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
+    with ledger.open("a", encoding="utf-8") as handle:
+        handle.write(line)
+    return ledger
+
+
+def _record_generation(
+    dest: Path,
+    *,
+    cmd: str,
+    prompt_sent: str,
+    provider: str,
+    model: str,
+    refs: list[Path],
+    style_id: str | None,
+    shot_id: str | None,
+    dialogue: str,
+    seed: int | None,
+) -> dict[str, Any]:
+    spoken = dialogue.strip()
+    row = {
+        "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "cmd": cmd,
+        "shot_id": shot_id or "",
+        "provider": provider,
+        "model": model,
+        "style_id": style_id or "",
+        "refs": [{"path": str(path), "sha256": file_sha256(path)} for path in refs if path.is_file()],
+        "prompt_sent": prompt_sent,
+        "dialogue": spoken,
+        "dialogue_sha256": dialogue_sha256(spoken) if spoken else "",
+        "seed": seed,
+        "output": str(dest),
+        "output_sha256": file_sha256(dest),
+    }
+    _append_ledger(dest, row)
+    return row
+
+
+def _openai_settings(cfg: dict[str, Any]) -> dict[str, str]:
+    block = ((cfg.get("image") or {}).get("openai") or {})
+    key = str(block.get("api_key") or "").strip()
+    if not key:
+        raise MediaGenError("OpenAI 生图缺少 image.openai.api_key")
+    return {
+        "base_url": str(block.get("base_url") or "https://api.openai.com").rstrip("/"),
+        "api_key": key,
+        "model": str(block.get("default_model") or "gpt-image-2.6-sunburst"),
+        "draft_model": str(block.get("draft_model") or "gpt-image-2.6-flare"),
+        "size": str(block.get("default_size") or "1024x1536"),
+        "quality": str(block.get("default_quality") or "high"),
+        "complexity": str(block.get("default_complexity") or "medium"),
+    }
+
+
+def _openai_size(width: int | None, height: int | None, default_size: str) -> str:
+    if width is None and height is None:
+        size = default_size
+    else:
+        size = f"{int(width)}x{int(height)}"
+    if size not in OPENAI_SIZES:
+        raise MediaGenError(f"OpenAI 生图尺寸仅支持 {', '.join(sorted(OPENAI_SIZES))}（当前：{size}）")
+    return size
+
+
+def build_openai_multipart(fields: list[tuple[str, str]], files: list[tuple[str, Path]]) -> tuple[bytes, str]:
+    boundary = f"----xhsOpenAI{uuid.uuid4().hex}"
+    chunks: list[bytes] = []
+    for name, value in fields:
+        chunks.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode("utf-8")
+        )
+    for name, path in files:
+        ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        chunks.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{path.name}\"\r\n"
+            f"Content-Type: {ctype}\r\n\r\n".encode("utf-8")
+        )
+        chunks.append(path.read_bytes())
+        chunks.append(b"\r\n")
+    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _openai_request(url: str, api_key: str, *, data: bytes, content_type: str, secrets: list[str], timeout: int) -> bytes:
+    req = Request(url, data=data, headers={"Authorization": f"Bearer {api_key}", "Content-Type": content_type})
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except (HTTPError, URLError, OSError) as exc:
+        raise MediaGenError(redact_text(f"OpenAI 生图请求失败：{exc}", secrets)) from exc
+
+
+def _write_openai_image(raw: bytes, dest: Path) -> None:
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        raise MediaGenError("OpenAI 生图返回的不是 JSON") from exc
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        raise MediaGenError("OpenAI 生图响应缺少 data")
+    import base64
+    b64 = rows[0].get("b64_json")
+    if not isinstance(b64, str) or not b64.strip():
+        raise MediaGenError("OpenAI 生图响应缺少 b64_json")
+    _atomic_write_bytes(dest, base64.b64decode(b64))
+
+
+def _resolve_refs(ref_image: Path | None, refs: list[Path] | None) -> list[Path]:
+    ordered: list[Path] = []
+    if ref_image is not None:
+        ordered.append(Path(ref_image))
+    ordered.extend(Path(item) for item in (refs or []))
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for item in ordered:
+        key = str(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    if not unique:
+        raise MediaGenError("edit 至少需要一张 --ref")
+    for item in unique:
+        if not item.is_file():
+            raise MediaGenError(f"参考图不存在：{item}")
+    return unique
+
+
+def _ref_role_prefix(refs: list[Path]) -> str:
+    if len(refs) < 2:
+        return ""
+    roles = " ".join(f"Image {index} is the reference file {path.name}." for index, path in enumerate(refs, 1))
+    return roles + " "
+
+
+def _ffmpeg_bin() -> str:
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        raise MediaGenError("未找到 ffmpeg，无法抽帧")
+    return exe
+
+
+def _ffprobe_duration(video: Path) -> float:
+    exe = shutil.which("ffprobe") or _ffmpeg_bin()
+    if Path(exe).name.startswith("ffmpeg") and not shutil.which("ffprobe"):
+        raise MediaGenError("未找到 ffprobe，无法读取视频时长")
+    probe = shutil.which("ffprobe")
+    if not probe:
+        raise MediaGenError("未找到 ffprobe，无法读取视频时长")
+    res = subprocess.run(
+        [probe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(video)],
+        capture_output=True, text=True, timeout=30,
+    )
+    if res.returncode != 0:
+        raise MediaGenError(f"无法读取视频时长：{video.name}")
+    try:
+        return max(0.0, float(res.stdout.strip()))
+    except ValueError as exc:
+        raise MediaGenError(f"无法读取视频时长：{video.name}") from exc
+
+
+def extract_frame(video: Path, at: str, output: Path, *, overwrite: bool = False) -> dict[str, Any]:
+    src = video.resolve()
+    if not src.is_file():
+        raise MediaGenError(f"视频不存在：{src.name}")
+    dest = _ensure_output_writable(output, overwrite)
+    duration = _ffprobe_duration(src)
+    if at == "tail":
+        stamp = max(0.0, duration - 0.15)
+    elif at == "head":
+        stamp = min(0.2, max(0.0, duration - 0.05))
+    else:
+        try:
+            stamp = float(at)
+        except ValueError as exc:
+            raise MediaGenError("--at 只能是 head、tail 或秒数") from exc
+        if stamp < 0 or stamp > duration:
+            raise MediaGenError(f"抽帧时间超出视频时长（{duration:.2f}s）")
+    subprocess.run(
+        [_ffmpeg_bin(), "-y", "-ss", f"{stamp:.3f}", "-i", str(src), "-frames:v", "1", str(dest)],
+        check=True, capture_output=True, timeout=60,
+    )
+    if not dest.is_file() or dest.stat().st_size == 0:
+        raise MediaGenError("抽帧没有写出图片")
+    return {"output": str(dest), "at": round(stamp, 3), "video": str(src)}
+
+
+def audit_clips(directory: Path, output: Path, *, overwrite: bool = False) -> dict[str, Any]:
+    from PIL import Image, ImageDraw
+    folder = directory.resolve()
+    if not folder.is_dir():
+        raise MediaGenError(f"抽帧目录不存在：{folder}")
+    clips = sorted(folder.glob("clip_*.mp4"))
+    if not clips:
+        raise MediaGenError("目录里没有 clip_*.mp4")
+    dest = _ensure_output_writable(output, overwrite)
+    thumb_w, thumb_h = 180, 320
+    labels = ("0.2s", "50%", "尾帧")
+    sheet = Image.new("RGB", (thumb_w * 3 + 24, thumb_h * len(clips) + 28 * len(clips)), (18, 18, 18))
+    draw = ImageDraw.Draw(sheet)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        for row, clip in enumerate(clips):
+            duration = _ffprobe_duration(clip)
+            stamps = [min(0.2, max(0.0, duration - 0.05)), duration * 0.5, max(0.0, duration - 0.2)]
+            draw.text((8, row * (thumb_h + 28) + 4), f"{clip.name}", fill=(230, 210, 170))
+            for col, (stamp, label) in enumerate(zip(stamps, labels)):
+                frame = tmp_dir / f"{clip.stem}_{col}.png"
+                subprocess.run(
+                    [_ffmpeg_bin(), "-y", "-ss", f"{stamp:.3f}", "-i", str(clip), "-frames:v", "1", str(frame)],
+                    check=True, capture_output=True, timeout=60,
+                )
+                with Image.open(frame) as im:
+                    tile = im.convert("RGB").resize((thumb_w, thumb_h))
+                x = 8 + col * thumb_w
+                y = row * (thumb_h + 28) + 24
+                sheet.paste(tile, (x, y))
+                draw.text((x + 6, y + 6), label, fill=(255, 255, 255))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(dest, quality=90)
+    return {"output": str(dest), "clips": [path.name for path in clips]}
+
+
 def run_t2i(
     cfg: dict[str, Any],
     cfg_path: Path,
@@ -604,22 +899,53 @@ def run_t2i(
     overwrite: bool = False,
     timeout: int = 180,
     transport=None,
+    style_id: str | None = None,
+    shot_id: str | None = None,
+    dialogue: str = "",
+    quality: str | None = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
     validate_seed(seed)
-    spec = (cfg.get("image") or {}).get("t2i") or {}
-    w = int(width or spec.get("default_width", 864))
-    h = int(height or spec.get("default_height", 1536))
-    pfx = prefix or spec.get("default_prefix", "bg/gen")
-    tr = transport or build_transport(cfg, cfg_path, secrets)
-    wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/flux3_klein_t2i.json")))
-    payload = patch_t2i_workflow(wf_raw, prompt=prompt, width=w, height=h, prefix=pfx, spec=spec, seed=seed)
-    pid = tr.submit_prompt("image", payload)
-    fname, sub, ftype = _poll_until_ready(tr, "image", pid, media_kind="image", timeout=timeout, interval=2.0)
-    tr.download_output("image", fname, sub, ftype, dest)
-    res: dict[str, Any] = {"kind": "t2i", "output": str(dest), "size": [w, h], "prompt_id": pid}
+    sent = apply_style_lock(prompt, style_id, kind="image")
+    provider = image_provider(cfg)
+    if provider == "openai":
+        settings = _openai_settings(cfg)
+        size = _openai_size(width, height, settings["size"])
+        chosen = model or settings["model"]
+        body = json.dumps({
+            "model": chosen,
+            "prompt": sent,
+            "size": size,
+            "quality": quality or settings["quality"],
+            "n": 1,
+        }).encode("utf-8")
+        raw = _openai_request(
+            settings["base_url"] + "/v1/images/generations", settings["api_key"],
+            data=body, content_type="application/json", secrets=secrets, timeout=timeout,
+        )
+        _write_openai_image(raw, dest)
+        res = {"kind": "t2i", "output": str(dest), "provider": "openai", "model": chosen, "size": size}
+    else:
+        spec = (cfg.get("image") or {}).get("t2i") or {}
+        w = int(width or spec.get("default_width", 864))
+        h = int(height or spec.get("default_height", 1536))
+        pfx = prefix or spec.get("default_prefix", "bg/gen")
+        tr = transport or build_transport(cfg, cfg_path, secrets)
+        wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/flux3_klein_t2i.json")))
+        payload = patch_t2i_workflow(wf_raw, prompt=sent, width=w, height=h, prefix=pfx, spec=spec, seed=seed)
+        pid = tr.submit_prompt("image", payload)
+        fname, sub, ftype = _poll_until_ready(tr, "image", pid, media_kind="image", timeout=timeout, interval=2.0)
+        tr.download_output("image", fname, sub, ftype, dest)
+        res = {"kind": "t2i", "output": str(dest), "provider": "comfyui", "model": "comfyui_t2i", "size": [w, h], "prompt_id": pid}
     if seed is not None:
         res["seed"] = seed
+    ledger = _record_generation(
+        dest, cmd="t2i", prompt_sent=sent, provider=res["provider"], model=str(res["model"]),
+        refs=[], style_id=style_id, shot_id=shot_id, dialogue=dialogue, seed=seed,
+    )
+    res["dialogue_sha256"] = ledger["dialogue_sha256"]
+    res["ledger"] = str(dest.parent / "generation_ledger.jsonl")
     return res
 
 
@@ -628,7 +954,8 @@ def run_edit(
     cfg_path: Path,
     secrets: list[str],
     *,
-    ref_image: Path,
+    ref_image: Path | None = None,
+    refs: list[Path] | None = None,
     prompt: str,
     output: Path,
     width: int | None = None,
@@ -638,26 +965,61 @@ def run_edit(
     overwrite: bool = False,
     timeout: int = 240,
     transport=None,
+    style_id: str | None = None,
+    shot_id: str | None = None,
+    dialogue: str = "",
+    quality: str | None = None,
+    complexity: str | None = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
     validate_seed(seed)
-    ref = ref_image.resolve()
-    if not ref.is_file():
-        raise MediaGenError(f"参考图不存在：{ref}")
-    spec = (cfg.get("image") or {}).get("edit") or {}
-    w = int(width or spec.get("default_width", 1024))
-    h = int(height or spec.get("default_height", 1024))
-    pfx = prefix or spec.get("default_prefix", "diff/edit")
-    tr = transport or build_transport(cfg, cfg_path, secrets)
-    ref_name = tr.upload_image("image", ref)
-    wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/flux3_klein_edit_expression.json")))
-    payload = patch_edit_workflow(wf_raw, prompt=prompt, ref_name=ref_name, width=w, height=h, prefix=pfx, spec=spec, seed=seed)
-    pid = tr.submit_prompt("image", payload)
-    fname, sub, ftype = _poll_until_ready(tr, "image", pid, media_kind="image", timeout=timeout, interval=3.0)
-    tr.download_output("image", fname, sub, ftype, dest)
-    res: dict[str, Any] = {"kind": "edit", "output": str(dest), "size": [w, h], "prompt_id": pid}
+    images = _resolve_refs(ref_image, refs)
+    sent = _ref_role_prefix(images) + apply_style_lock(prompt, style_id, kind="image")
+    provider = image_provider(cfg)
+    if provider == "openai":
+        settings = _openai_settings(cfg)
+        size = _openai_size(width, height, settings["size"])
+        chosen = model or settings["model"]
+        fields = [
+            ("model", chosen),
+            ("prompt", sent),
+            ("size", size),
+            ("quality", quality or settings["quality"]),
+            ("complexity", complexity or settings["complexity"]),
+        ]
+        body, content_type = build_openai_multipart(fields, [("image[]", path) for path in images])
+        raw = _openai_request(
+            settings["base_url"] + "/v1/images/edits", settings["api_key"],
+            data=body, content_type=content_type, secrets=secrets, timeout=timeout,
+        )
+        _write_openai_image(raw, dest)
+        res = {"kind": "edit", "output": str(dest), "provider": "openai", "model": chosen, "size": size, "refs": len(images)}
+    else:
+        if len(images) != 1:
+            raise MediaGenError("ComfyUI edit 目前只接受一张 --ref；多图参考请把 image.provider 设为 openai")
+        spec = (cfg.get("image") or {}).get("edit") or {}
+        w = int(width or spec.get("default_width", 1024))
+        h = int(height or spec.get("default_height", 1024))
+        pfx = prefix or spec.get("default_prefix", "diff/edit")
+        tr = transport or build_transport(cfg, cfg_path, secrets)
+        ref_name = tr.upload_image("image", images[0])
+        wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/flux3_klein_edit_expression.json")))
+        payload = patch_edit_workflow(
+            wf_raw, prompt=sent, ref_name=ref_name, width=w, height=h, prefix=pfx, spec=spec, seed=seed,
+        )
+        pid = tr.submit_prompt("image", payload)
+        fname, sub, ftype = _poll_until_ready(tr, "image", pid, media_kind="image", timeout=timeout, interval=3.0)
+        tr.download_output("image", fname, sub, ftype, dest)
+        res = {"kind": "edit", "output": str(dest), "provider": "comfyui", "model": "comfyui_edit", "size": [w, h], "prompt_id": pid}
     if seed is not None:
         res["seed"] = seed
+    ledger = _record_generation(
+        dest, cmd="edit", prompt_sent=sent, provider=res["provider"], model=str(res["model"]),
+        refs=images, style_id=style_id, shot_id=shot_id, dialogue=dialogue, seed=seed,
+    )
+    res["dialogue_sha256"] = ledger["dialogue_sha256"]
+    res["ledger"] = str(dest.parent / "generation_ledger.jsonl")
     return res
 
 
@@ -678,9 +1040,14 @@ def run_video(
     overwrite: bool = False,
     timeout: int = 600,
     transport=None,
+    last_frame: Path | None = None,
+    style_id: str | None = None,
+    shot_id: str | None = None,
+    dialogue: str = "",
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
     validate_seed(seed)
+    sent = apply_style_lock(prompt, style_id, kind="video")
     spec = (cfg.get("video") or {}).get("t2v") or {}
     presets = spec.get("presets") or {}
     p_vals = presets.get(preset) or {}
@@ -695,17 +1062,34 @@ def run_video(
         if not ff.is_file():
             raise MediaGenError(f"首帧参考图不存在：{ff}")
         ff_name = tr.upload_image("video", ff)
+    lf_name = None
+    lf_path = None
+    if last_frame is not None:
+        lf_path = last_frame.resolve()
+        if not lf_path.is_file():
+            raise MediaGenError(f"尾帧参考图不存在：{lf_path.name}")
+        lf_name = tr.upload_image("video", lf_path)
     wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/h3_t2v.json")))
     payload = patch_video_workflow(
-        wf_raw, prompt=prompt, width=w, height=h, length=frames, prefix=pfx, spec=spec,
-        first_frame_name=ff_name, seed=seed,
+        wf_raw, prompt=sent, width=w, height=h, length=frames, prefix=pfx, spec=spec,
+        first_frame_name=ff_name, last_frame_name=lf_name, seed=seed,
     )
     pid = tr.submit_prompt("video", payload)
     fname, sub, ftype = _poll_until_ready(tr, "video", pid, media_kind="video", timeout=timeout, interval=5.0)
     tr.download_output("video", fname, sub, ftype, dest)
-    res: dict[str, Any] = {"kind": "i2v" if ff_name else "t2v", "output": str(dest), "size": [w, h], "length": frames, "prompt_id": pid}
+    res: dict[str, Any] = {
+        "kind": "i2v" if ff_name else "t2v", "output": str(dest), "provider": "comfyui",
+        "model": str(spec.get("workflow") or "h3_t2v"), "size": [w, h], "length": frames, "prompt_id": pid,
+    }
     if seed is not None:
         res["seed"] = seed
+    ref_paths = [path for path in (first_frame.resolve() if first_frame else None, lf_path) if path is not None]
+    ledger = _record_generation(
+        dest, cmd="video", prompt_sent=sent, provider="comfyui", model=str(res["model"]),
+        refs=ref_paths, style_id=style_id, shot_id=shot_id, dialogue=dialogue, seed=seed,
+    )
+    res["dialogue_sha256"] = ledger["dialogue_sha256"]
+    res["ledger"] = str(dest.parent / "generation_ledger.jsonl")
     return res
 
 
@@ -775,42 +1159,55 @@ def main(argv: list[str] | None = None) -> int:
     p_sync = sub.add_parser("sync-workflows", help="单次 SSH 批量同步远端工作流 JSON 到本机外置配置目录")
     p_sync.add_argument("--dest", type=Path, help="本地缓存根目录；默认写入私有配置同级目录")
 
-    p_t2i = sub.add_parser("t2i", help="文生图（8188 端口）")
-    p_t2i.add_argument("--prompt")
-    p_t2i.add_argument("--prompt-file", type=Path)
-    p_t2i.add_argument("--output", type=Path, required=True)
+    def _generation_flags(parser: argparse.ArgumentParser, *, timeout: int) -> None:
+        parser.add_argument("--prompt")
+        parser.add_argument("--prompt-file", type=Path)
+        parser.add_argument("--output", type=Path, required=True)
+        parser.add_argument("--style-id")
+        parser.add_argument("--shot-id")
+        parser.add_argument("--dialogue", default="")
+        parser.add_argument("--seed", type=int)
+        parser.add_argument("--overwrite", action="store_true")
+        parser.add_argument("--timeout", type=int, default=timeout)
+
+    p_t2i = sub.add_parser("t2i", help="文生图（ComfyUI 或 OpenAI）")
+    _generation_flags(p_t2i, timeout=180)
     p_t2i.add_argument("--width", type=int)
     p_t2i.add_argument("--height", type=int)
     p_t2i.add_argument("--prefix")
-    p_t2i.add_argument("--seed", type=int)
-    p_t2i.add_argument("--overwrite", action="store_true")
-    p_t2i.add_argument("--timeout", type=int, default=180)
+    p_t2i.add_argument("--quality")
+    p_t2i.add_argument("--model")
 
-    p_edit = sub.add_parser("edit", help="参考图差分/换装（8188 端口，<ref_image_0>）")
-    p_edit.add_argument("--ref", type=Path, required=True)
-    p_edit.add_argument("--prompt")
-    p_edit.add_argument("--prompt-file", type=Path)
-    p_edit.add_argument("--output", type=Path, required=True)
+    p_edit = sub.add_parser("edit", help="参考图编辑；--ref 可重复，OpenAI 按顺序上传 image[]")
+    _generation_flags(p_edit, timeout=240)
+    p_edit.add_argument("--ref", type=Path, action="append", required=True)
     p_edit.add_argument("--width", type=int)
     p_edit.add_argument("--height", type=int)
     p_edit.add_argument("--prefix")
-    p_edit.add_argument("--seed", type=int)
-    p_edit.add_argument("--overwrite", action="store_true")
-    p_edit.add_argument("--timeout", type=int, default=240)
+    p_edit.add_argument("--quality")
+    p_edit.add_argument("--complexity")
+    p_edit.add_argument("--model")
 
-    p_vid = sub.add_parser("video", help="9:16 有声视频生成（8189 端口，支持纯文生或首帧驱动）")
-    p_vid.add_argument("--prompt")
-    p_vid.add_argument("--prompt-file", type=Path)
+    p_vid = sub.add_parser("video", help="9:16 有声视频生成（8189 端口，支持首帧和尾帧）")
+    _generation_flags(p_vid, timeout=600)
     p_vid.add_argument("--first-frame", type=Path)
+    p_vid.add_argument("--last-frame", type=Path)
     p_vid.add_argument("--preset", choices=["draft", "final"], default="final")
-    p_vid.add_argument("--output", type=Path, required=True)
     p_vid.add_argument("--width", type=int)
     p_vid.add_argument("--height", type=int)
     p_vid.add_argument("--length", type=int)
     p_vid.add_argument("--prefix")
-    p_vid.add_argument("--seed", type=int)
-    p_vid.add_argument("--overwrite", action="store_true")
-    p_vid.add_argument("--timeout", type=int, default=600)
+
+    p_frame = sub.add_parser("extract-frame", help="从视频抽取首帧、尾帧或指定秒")
+    p_frame.add_argument("--video", type=Path, required=True)
+    p_frame.add_argument("--at", required=True, help="head、tail 或秒数")
+    p_frame.add_argument("--output", type=Path, required=True)
+    p_frame.add_argument("--overwrite", action="store_true")
+
+    p_audit = sub.add_parser("audit-clips", help="抽取每个 clip 的首/中/尾帧并拼成审查总览")
+    p_audit.add_argument("--dir", type=Path, required=True)
+    p_audit.add_argument("--output", type=Path, required=True)
+    p_audit.add_argument("--overwrite", action="store_true")
 
     args = parser.parse_args(argv)
     try:
@@ -821,6 +1218,14 @@ def main(argv: list[str] | None = None) -> int:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(EXAMPLE_CONFIG.read_text(encoding="utf-8"), encoding="utf-8")
             print(json.dumps({"created": str(dest), "note": "请填入本机私有服务器配置，切勿提交到 Git"}, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "extract-frame":
+            res = extract_frame(args.video, args.at, args.output, overwrite=args.overwrite)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "audit-clips":
+            res = audit_clips(args.dir, args.output, overwrite=args.overwrite)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
 
         cfg_path, cfg, secrets = load_private_config(args.config)
@@ -834,26 +1239,31 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         prompt_text = _read_prompt_arg(args.prompt, args.prompt_file)
+        job = {"style_id": args.style_id, "shot_id": args.shot_id, "dialogue": args.dialogue}
         if args.command == "t2i":
             res = run_t2i(
                 cfg, cfg_path, secrets,
                 prompt=prompt_text, output=args.output,
                 width=args.width, height=args.height, prefix=args.prefix,
                 seed=args.seed, overwrite=args.overwrite, timeout=args.timeout,
+                quality=args.quality, model=args.model, **job,
             )
         elif args.command == "edit":
             res = run_edit(
                 cfg, cfg_path, secrets,
-                ref_image=args.ref, prompt=prompt_text, output=args.output,
+                refs=args.ref, prompt=prompt_text, output=args.output,
                 width=args.width, height=args.height, prefix=args.prefix,
                 seed=args.seed, overwrite=args.overwrite, timeout=args.timeout,
+                quality=args.quality, complexity=args.complexity, model=args.model, **job,
             )
         else:
             res = run_video(
                 cfg, cfg_path, secrets,
                 prompt=prompt_text, output=args.output, first_frame=args.first_frame,
-                preset=args.preset, width=args.width, height=args.height, length=args.length,
+                last_frame=args.last_frame, preset=args.preset,
+                width=args.width, height=args.height, length=args.length,
                 prefix=args.prefix, seed=args.seed, overwrite=args.overwrite, timeout=args.timeout,
+                **job,
             )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
