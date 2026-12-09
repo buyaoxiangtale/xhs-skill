@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 from PIL import Image
 
@@ -144,8 +145,8 @@ class VideoEditTests(unittest.TestCase):
 
         clip_with_audio = self.dir / "clip_audio.mp4"
         sfx.run_checked([
-            "-f", "lavfi", "-i", "color=c=0x162030:s=128x192:r=30:d=2.2",
-            "-f", "lavfi", "-i", "sine=frequency=440:duration=2.2:sample_rate=48000",
+            "-f", "lavfi", "-i", "color=c=0x162030:s=128x192:r=30:d=10.5",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=10.5:sample_rate=48000",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
             str(clip_with_audio),
         ], what="合成测试有声视频")
@@ -236,6 +237,34 @@ class VideoEditTests(unittest.TestCase):
         self.assertAlmostEqual(placed[0][1]["delay"], 3.6)
         self.assertAlmostEqual(placed[1][0]["ss"], 1.4)
         self.assertAlmostEqual(placed[1][0]["delay"], 0)
+
+    def test_j_cut_uses_only_the_first_audible_cut(self):
+        shots = [
+            {"audio_lead_in": 0, "audio_tail": 0, "cuts": [
+                {"at": 0, "video": "a.mp4", "clip_audio": True, "start": 0, "clip_gain": 1}]},
+            {"audio_lead_in": 0.4, "audio_tail": 0, "cuts": [
+                {"at": 0, "video": "b.mp4", "clip_audio": True, "start": 0, "clip_gain": 1},
+                {"at": 0.5, "video": "b.mp4", "clip_audio": True, "start": 2.5, "clip_gain": 1},
+            ]},
+        ]
+        placed = clip_audio_placements(shots, [120, 120], 30)
+        incoming = [item for item in placed[0] if item["video"] == "b.mp4"]
+        self.assertEqual(len(incoming), 1)
+        self.assertAlmostEqual(placed[1][0]["ss"], 0.4)
+        self.assertAlmostEqual(placed[1][1]["ss"], 2.5)
+
+    def test_audio_cut_cannot_run_past_the_clip(self):
+        clip = self.dir / "short.mp4"
+        clip.write_bytes(b"not a real movie")
+        shots = [
+            {"audio_lead_in": 0, "audio_tail": 0, "cuts": [
+                {"at": 0, "video": "a.mp4", "clip_audio": True, "start": 0, "clip_gain": 1}]},
+            {"audio_lead_in": 0.4, "audio_tail": 0, "cuts": [
+                {"at": 0, "video": str(clip), "clip_audio": True, "start": 0, "clip_gain": 1}]},
+        ]
+        with mock.patch.object(sfx, "probe", return_value={"duration": 4.0}):
+            with self.assertRaisesRegex(ValueError, "超出片段"):
+                clip_audio_placements(shots, [120, 120], 30)
 
     def test_ledger_rejects_a_subtitle_that_was_not_regenerated(self):
         assets = self.dir / "assets"

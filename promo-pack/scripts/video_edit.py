@@ -288,35 +288,56 @@ def cut_frames(shot, count):
     return zip(shot["cuts"], positions, positions[1:])
 
 
+def _ensure_clip_covers(path, needed: float) -> None:
+    target = Path(path)
+    if not target.is_file():
+        return
+    duration = float(sfx.probe(str(target)).get("duration") or 0)
+    if duration <= 0:
+        raise ValueError(f"无法读取视频时长：{target.name}")
+    if needed > duration + 0.05:
+        raise ValueError(f"{target.name} 音频切到 {needed:.2f}s，超出片段 {duration:.2f}s")
+
+
 def clip_audio_placements(shots, counts, fps):
-    """Place clip audio, including J-cut lead-in and L-cut tail overlap."""
+    """Place clip audio. J-cut uses only the first audible cut; L-cut uses only the last."""
     durations = [count / fps for count in counts]
     placements = [[] for _ in shots]
     for index, shot in enumerate(shots):
         lead = float(shot.get("audio_lead_in") or 0)
         tail = float(shot.get("audio_tail") or 0)
-        for cut, begin, end in cut_frames(shot, counts[index]):
-            if not (cut.get("video") and cut.get("clip_audio")):
-                continue
+        audible = [
+            (cut, begin, end)
+            for cut, begin, end in cut_frames(shot, counts[index])
+            if cut.get("video") and cut.get("clip_audio")
+        ]
+        if lead and not audible:
+            raise ValueError("audio_lead_in 需要至少一条原声视频")
+        if tail and not audible:
+            raise ValueError("audio_tail 需要至少一条原声视频")
+        for nth, (cut, begin, end) in enumerate(audible):
             local_start = begin / fps
             local_dur = (end - begin) / fps
             gain = cut.get("clip_gain", 1.0)
             ss0 = float(cut.get("start") or 0)
+            own_lead = lead if nth == 0 else 0
+            own_tail = tail if nth == len(audible) - 1 else 0
+            _ensure_clip_covers(cut["video"], ss0 + own_lead + local_dur + own_tail)
             placements[index].append({
-                "video": cut["video"], "ss": ss0 + lead, "dur": local_dur,
+                "video": cut["video"], "ss": ss0 + own_lead, "dur": local_dur,
                 "delay": local_start, "gain": gain,
             })
-            if lead > 0:
+            if own_lead > 0:
                 prev = durations[index - 1]
-                if lead >= prev:
+                if own_lead >= prev:
                     raise ValueError("audio_lead_in 必须短于上一段")
                 placements[index - 1].append({
-                    "video": cut["video"], "ss": ss0, "dur": lead,
-                    "delay": prev - lead, "gain": gain,
+                    "video": cut["video"], "ss": ss0, "dur": own_lead,
+                    "delay": prev - own_lead, "gain": gain,
                 })
-            if tail > 0:
+            if own_tail > 0:
                 placements[index + 1].append({
-                    "video": cut["video"], "ss": ss0 + local_dur, "dur": tail,
+                    "video": cut["video"], "ss": ss0 + local_dur, "dur": own_tail,
                     "delay": 0, "gain": gain,
                 })
     return placements

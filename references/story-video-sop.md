@@ -63,7 +63,7 @@ python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail -
 - `audio_lead_in`：本段原声提前进入上一段结尾（J-cut），例如暴雨声提前 0.4 秒
 - `audio_tail`：本段原声在下一段画面开头再留一点（L-cut）
 
-第一段不能 lead-in，最后一段不能 tail。
+第一段不能 lead-in，最后一段不能 tail。一段里有多个 `cuts` 时，lead-in 只提前第一条原声，tail 只延长最后一条原声。切入点加上提前量和延长量不能超过该片段的实测时长。
 
 ## 五、三道门禁
 

@@ -24,7 +24,7 @@ def _shot(index, size, seconds, subtitle="", lip=False):
         "subtitle": subtitle,
         "lip_sync": lip,
         "prompt_frame": "she waits",
-        "prompt_video": "she speaks" if subtitle else "she waits",
+        "prompt_video": "she speaks: {dialogue}" if subtitle else "she waits",
         "refs": ["assets/ref_face.png"],
         "prop_ids": ["folder"] if index == 1 else [],
     }
@@ -49,6 +49,7 @@ class CompileStoryboardTests(unittest.TestCase):
         edit, jobs = cs.compile_storyboard(self.story(shots), source=Path("storyboard.json"))
         self.assertEqual(edit["segments"][2]["shots"][0]["subtitle"], line)
         self.assertEqual(jobs["jobs"][2]["dialogue_sha256"], mg.dialogue_sha256(line))
+        self.assertIn(line, jobs["jobs"][2]["video_prompt"])
         self.assertIn("cream acquisition folder", jobs["jobs"][0]["frame_prompt"])
         self.assertNotIn("folder", jobs["jobs"][1]["frame_prompt"])
 
@@ -56,6 +57,11 @@ class CompileStoryboardTests(unittest.TestCase):
         drifted["shots"][2]["dialogue"] = "好……这五年的勤奋，今天两清。"
         with self.assertRaises(cs.StoryboardError):
             cs.compile_storyboard(drifted, source=Path("storyboard.json"))
+
+        wrong_prompt = self.story([_shot(1, "medium", 4.0), _shot(2, "detail", 4.4, line)])
+        wrong_prompt["shots"][1]["prompt_video"] = "she says 好……这五年的勤奋，今天两清。"
+        with self.assertRaisesRegex(cs.StoryboardError, "prompt_video"):
+            cs.compile_storyboard(wrong_prompt, source=Path("storyboard.json"))
 
         same_size = self.story([_shot(1, "medium", 4.0), _shot(2, "medium", 4.2)])
         with self.assertRaisesRegex(cs.StoryboardError, "景别"):

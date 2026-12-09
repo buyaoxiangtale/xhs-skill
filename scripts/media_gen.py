@@ -628,6 +628,23 @@ def dialogue_sha256(text: str) -> str:
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
 
 
+def _forbidden_style_hits(prompt: str, words: list) -> list[str]:
+    """Match forbidden style terms on word boundaries, and allow an explicit negation."""
+    hits = []
+    for word in words:
+        term = str(word).strip()
+        if not term:
+            continue
+        pattern = re.compile(r"(?<!\w)" + re.escape(term) + r"(?!\w)", re.IGNORECASE)
+        for match in pattern.finditer(prompt):
+            prefix = prompt[:match.start()].rstrip().split()
+            if prefix and prefix[-1].lower() in {"no", "not", "without"}:
+                continue
+            hits.append(term)
+            break
+    return hits
+
+
 def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -644,8 +661,7 @@ def apply_style_lock(prompt: str, style_id: str | None, *, kind: str) -> str:
     style = styles.get(style_id)
     if not isinstance(style, dict):
         raise MediaGenError(f"未知画风 style_id：{style_id}")
-    lowered = prompt.lower()
-    hits = [word for word in style.get("forbidden_in_prompt") or [] if str(word).lower() in lowered]
+    hits = _forbidden_style_hits(prompt, style.get("forbidden_in_prompt") or [])
     if hits:
         raise MediaGenError(f"分镜 Prompt 混入了与画风 {style_id} 冲突的词：{', '.join(hits)}")
     positive = str(style.get("positive_lock") or "").strip()
@@ -712,8 +728,23 @@ def _openai_settings(cfg: dict[str, Any]) -> dict[str, str]:
         "draft_model": str(block.get("draft_model") or "gpt-image-2.6-flare"),
         "size": str(block.get("default_size") or "1024x1536"),
         "quality": str(block.get("default_quality") or "high"),
-        "complexity": str(block.get("default_complexity") or "medium"),
+        "complexity": str(block.get("default_complexity") or "").strip() if "default_complexity" in block else "medium",
     }
+
+
+def openai_image_endpoint(base_url: str, action: str) -> str:
+    """Join an OpenAI-compatible base. A base that already ends in /v1 is not doubled."""
+    base = base_url.rstrip("/")
+    suffix = f"/images/{action}"
+    if base.endswith("/v1"):
+        return base + suffix
+    return base + "/v1" + suffix
+
+
+def _optional_complexity(explicit: str | None, default: str) -> str:
+    if explicit is not None:
+        return explicit.strip()
+    return default.strip()
 
 
 def _openai_size(width: int | None, height: int | None, default_size: str) -> str:
@@ -754,7 +785,19 @@ def _openai_request(url: str, api_key: str, *, data: bytes, content_type: str, s
         raise MediaGenError(redact_text(f"OpenAI 生图请求失败：{exc}", secrets)) from exc
 
 
-def _write_openai_image(raw: bytes, dest: Path) -> None:
+def _fetch_bytes(url: str, secrets: list[str], *, headers: dict[str, str] | None = None, timeout: int = 120) -> bytes:
+    req = Request(url, headers=headers or {})
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+    except (HTTPError, URLError, OSError) as exc:
+        raise MediaGenError(redact_text(f"下载图片失败：{exc}", secrets)) from exc
+    if not data:
+        raise MediaGenError("下载图片为空")
+    return data
+
+
+def _write_openai_image(raw: bytes, dest: Path, secrets: list[str]) -> None:
     try:
         payload = json.loads(raw.decode("utf-8"))
     except json.JSONDecodeError as exc:
@@ -763,10 +806,17 @@ def _write_openai_image(raw: bytes, dest: Path) -> None:
     if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
         raise MediaGenError("OpenAI 生图响应缺少 data")
     import base64
-    b64 = rows[0].get("b64_json")
-    if not isinstance(b64, str) or not b64.strip():
-        raise MediaGenError("OpenAI 生图响应缺少 b64_json")
-    _atomic_write_bytes(dest, base64.b64decode(b64))
+    row = rows[0]
+    b64 = row.get("b64_json")
+    if isinstance(b64, str) and b64.strip():
+        _atomic_write_bytes(dest, base64.b64decode(b64))
+        return
+    url = row.get("url")
+    if isinstance(url, str) and url.strip():
+        # CDN 地址不携带 API Key。
+        _atomic_write_bytes(dest, _fetch_bytes(url.strip(), secrets))
+        return
+    raise MediaGenError("OpenAI 生图响应缺少 b64_json 和图片地址")
 
 
 def _resolve_refs(ref_image: Path | None, refs: list[Path] | None) -> list[Path]:
@@ -858,8 +908,8 @@ def audit_clips(directory: Path, output: Path, *, overwrite: bool = False) -> di
     if not clips:
         raise MediaGenError("目录里没有 clip_*.mp4")
     dest = _ensure_output_writable(output, overwrite)
-    thumb_w, thumb_h = 180, 320
-    labels = ("0.2s", "50%", "尾帧")
+    thumb_w, thumb_h = 360, 640
+    labels = ("0.2s", "50%", "tail")
     sheet = Image.new("RGB", (thumb_w * 3 + 24, thumb_h * len(clips) + 28 * len(clips)), (18, 18, 18))
     draw = ImageDraw.Draw(sheet)
     with tempfile.TemporaryDirectory() as tmp:
@@ -903,6 +953,7 @@ def run_t2i(
     shot_id: str | None = None,
     dialogue: str = "",
     quality: str | None = None,
+    complexity: str | None = None,
     model: str | None = None,
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
@@ -913,18 +964,22 @@ def run_t2i(
         settings = _openai_settings(cfg)
         size = _openai_size(width, height, settings["size"])
         chosen = model or settings["model"]
-        body = json.dumps({
+        payload = {
             "model": chosen,
             "prompt": sent,
             "size": size,
             "quality": quality or settings["quality"],
             "n": 1,
-        }).encode("utf-8")
+        }
+        chosen_complexity = _optional_complexity(complexity, settings["complexity"])
+        if chosen_complexity:
+            payload["complexity"] = chosen_complexity
         raw = _openai_request(
-            settings["base_url"] + "/v1/images/generations", settings["api_key"],
-            data=body, content_type="application/json", secrets=secrets, timeout=timeout,
+            openai_image_endpoint(settings["base_url"], "generations"), settings["api_key"],
+            data=json.dumps(payload).encode("utf-8"), content_type="application/json",
+            secrets=secrets, timeout=timeout,
         )
-        _write_openai_image(raw, dest)
+        _write_openai_image(raw, dest, secrets)
         res = {"kind": "t2i", "output": str(dest), "provider": "openai", "model": chosen, "size": size}
     else:
         spec = (cfg.get("image") or {}).get("t2i") or {}
@@ -986,14 +1041,16 @@ def run_edit(
             ("prompt", sent),
             ("size", size),
             ("quality", quality or settings["quality"]),
-            ("complexity", complexity or settings["complexity"]),
         ]
+        chosen_complexity = _optional_complexity(complexity, settings["complexity"])
+        if chosen_complexity:
+            fields.append(("complexity", chosen_complexity))
         body, content_type = build_openai_multipart(fields, [("image[]", path) for path in images])
         raw = _openai_request(
-            settings["base_url"] + "/v1/images/edits", settings["api_key"],
+            openai_image_endpoint(settings["base_url"], "edits"), settings["api_key"],
             data=body, content_type=content_type, secrets=secrets, timeout=timeout,
         )
-        _write_openai_image(raw, dest)
+        _write_openai_image(raw, dest, secrets)
         res = {"kind": "edit", "output": str(dest), "provider": "openai", "model": chosen, "size": size, "refs": len(images)}
     else:
         if len(images) != 1:
@@ -1136,6 +1193,87 @@ def run_sync_workflows(
     }
 
 
+def _frame_output_for(video_rel: str) -> str:
+    path = Path(video_rel)
+    stem = path.stem
+    name = ("frame_" + stem[len("clip_"):] + ".png") if stem.startswith("clip_") else (stem + "_frame.png")
+    return str(path.with_name(name))
+
+
+def run_jobs(
+    cfg: dict[str, Any],
+    cfg_path: Path,
+    secrets: list[str],
+    *,
+    jobs_path: Path,
+    shot_id: str | None = None,
+    overwrite: bool = False,
+    transport=None,
+) -> dict[str, Any]:
+    """Run media_jobs.json. style_id and dialogue always come from the job, not from the caller."""
+    source = jobs_path.resolve()
+    data = json.loads(source.read_text(encoding="utf-8-sig"))
+    rows = data.get("jobs") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise MediaGenError("media_jobs.json 缺少 jobs")
+    root = source.parent
+    selected = rows
+    if shot_id:
+        selected = [row for row in rows if row.get("shot_id") == shot_id]
+        if not selected:
+            raise MediaGenError(f"media_jobs 里没有镜头 {shot_id}")
+    by_id = {row.get("shot_id"): row for row in rows}
+    results = []
+    for row in selected:
+        shot = str(row.get("shot_id") or "")
+        style_id = str(row.get("style_id") or "")
+        dialogue = str(row.get("dialogue") or "")
+        if not shot or not style_id:
+            raise MediaGenError("每个任务都要有 shot_id 和 style_id")
+        video_prompt = str(row.get("video_prompt") or "").strip()
+        if not video_prompt:
+            raise MediaGenError(f"{shot} 缺少 video_prompt")
+        video_out = (root / str(row["video"])).resolve()
+        frame_rel = str(row.get("frame") or _frame_output_for(str(row["video"])))
+        frame_out = (root / frame_rel).resolve()
+        refs = [(root / str(item)).resolve() for item in (row.get("refs") or [])]
+        frame_prompt = str(row.get("frame_prompt") or "").strip()
+        if frame_prompt:
+            if frame_out.exists() and not overwrite:
+                results.append({"shot_id": shot, "step": "frame", "status": "skipped", "output": str(frame_out)})
+            elif refs:
+                run_edit(
+                    cfg, cfg_path, secrets, refs=refs, prompt=frame_prompt, output=frame_out,
+                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
+                )
+                results.append({"shot_id": shot, "step": "frame", "status": "ran", "output": str(frame_out)})
+            else:
+                run_t2i(
+                    cfg, cfg_path, secrets, prompt=frame_prompt, output=frame_out,
+                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
+                )
+                results.append({"shot_id": shot, "step": "frame", "status": "ran", "output": str(frame_out)})
+        first = frame_out if frame_prompt and frame_out.is_file() else None
+        if not first and row.get("last_frame_from"):
+            prev = by_id.get(row["last_frame_from"])
+            if not isinstance(prev, dict) or not prev.get("video"):
+                raise MediaGenError(f"{shot} 的 last_frame_from 找不到对应镜头")
+            prev_video = (root / str(prev["video"])).resolve()
+            tail = prev_video.with_name(prev_video.stem + "_tail.png")
+            if not tail.exists() or overwrite:
+                extract_frame(prev_video, "tail", tail, overwrite=True)
+            first = tail
+        if video_out.exists() and not overwrite:
+            results.append({"shot_id": shot, "step": "video", "status": "skipped", "output": str(video_out)})
+            continue
+        run_video(
+            cfg, cfg_path, secrets, prompt=video_prompt, output=video_out, first_frame=first,
+            style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
+        )
+        results.append({"shot_id": shot, "step": "video", "status": "ran", "output": str(video_out)})
+    return {"jobs": results}
+
+
 def _read_prompt_arg(prompt: str | None, prompt_file: Path | None) -> str:
     if bool(prompt) == bool(prompt_file):
         raise MediaGenError("请二选一提供 --prompt 或 --prompt-file")
@@ -1176,6 +1314,7 @@ def main(argv: list[str] | None = None) -> int:
     p_t2i.add_argument("--height", type=int)
     p_t2i.add_argument("--prefix")
     p_t2i.add_argument("--quality")
+    p_t2i.add_argument("--complexity")
     p_t2i.add_argument("--model")
 
     p_edit = sub.add_parser("edit", help="参考图编辑；--ref 可重复，OpenAI 按顺序上传 image[]")
@@ -1209,6 +1348,11 @@ def main(argv: list[str] | None = None) -> int:
     p_audit.add_argument("--output", type=Path, required=True)
     p_audit.add_argument("--overwrite", action="store_true")
 
+    p_jobs = sub.add_parser("run-jobs", help="按 media_jobs.json 生成首帧和视频，并透传 style_id 与 dialogue")
+    p_jobs.add_argument("--jobs", type=Path, required=True)
+    p_jobs.add_argument("--shot", help="只重跑一个镜头，例如 V5")
+    p_jobs.add_argument("--overwrite", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "init-private":
@@ -1237,6 +1381,13 @@ def main(argv: list[str] | None = None) -> int:
             res = run_sync_workflows(cfg, cfg_path, secrets, dest_dir=args.dest)
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
+        if args.command == "run-jobs":
+            res = run_jobs(
+                cfg, cfg_path, secrets, jobs_path=args.jobs, shot_id=args.shot,
+                overwrite=args.overwrite,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
 
         prompt_text = _read_prompt_arg(args.prompt, args.prompt_file)
         job = {"style_id": args.style_id, "shot_id": args.shot_id, "dialogue": args.dialogue}
@@ -1246,7 +1397,7 @@ def main(argv: list[str] | None = None) -> int:
                 prompt=prompt_text, output=args.output,
                 width=args.width, height=args.height, prefix=args.prefix,
                 seed=args.seed, overwrite=args.overwrite, timeout=args.timeout,
-                quality=args.quality, model=args.model, **job,
+                quality=args.quality, complexity=args.complexity, model=args.model, **job,
             )
         elif args.command == "edit":
             res = run_edit(

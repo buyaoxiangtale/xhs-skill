@@ -41,7 +41,10 @@ python scripts/media_gen.py doctor
 python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail --output assets/frame_04_tail.png
 python scripts/media_gen.py video --first-frame assets/frame_05.png --last-frame assets/frame_05_end.png --prompt-file v5.txt --dialogue "好……这五年的情分，今天两清。" --output assets/clip_05.mp4
 python scripts/media_gen.py audit-clips --dir assets --output clips_audit_sheet.jpg
+python scripts/media_gen.py run-jobs --jobs "作品目录/media_jobs.json" --shot V5
 ```
+
+`run-jobs` 会把清单里的 `style_id` 和 `dialogue` 原样传给每一镜。输出文件已经存在时会跳过，加 `--overwrite` 才重抽。`XHS_IMAGE_BASE_URL` 可以以 `/v1` 结尾，生图地址不会再拼成 `/v1/v1`。响应里有 `b64_json` 就解码，只有 `url` 时再下载，下载地址不附带 API Key。`default_complexity` 留空时不把 `complexity` 放进请求；`t2i` 和 `edit` 都可以用 `--complexity` 覆盖。画风锁按词边界检查，`no 3d render` 这类否定句不会被当成跨画风词。
 
 ### 1. 文生图（`t2i`，`:8188`）
 宽高须为 **32 的倍数**（默认 `864×1536` 适合竖版底图，也可指定 `960×1280` 严格 3:4）：

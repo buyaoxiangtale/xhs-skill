@@ -70,6 +70,15 @@ def compile_storyboard(data: dict, *, source: Path) -> tuple[dict, dict]:
             raise StoryboardError(f"{where} 的 subtitle / dialogue 必须是字符串")
         if dialogue.strip() != subtitle.strip():
             raise StoryboardError(f"{where} 的 dialogue 必须与 subtitle 逐字相同")
+        video_prompt = shot.get("prompt_video") or ""
+        if not isinstance(video_prompt, str):
+            raise StoryboardError(f"{where}.prompt_video 必须是字符串")
+        spoken = subtitle.strip()
+        if spoken:
+            if "{dialogue}" in video_prompt:
+                video_prompt = video_prompt.replace("{dialogue}", spoken)
+            elif spoken not in video_prompt:
+                raise StoryboardError(f"{where} 的 prompt_video 必须包含字幕原文，或使用 {{dialogue}} 占位")
         if shot.get("lip_sync") is True and subtitle.strip():
             lip_sync += 1
         video = _need_str(shot, "video", where)
@@ -118,7 +127,7 @@ def compile_storyboard(data: dict, *, source: Path) -> tuple[dict, dict]:
             "video": video,
             "refs": list(shot.get("refs") or []),
             "frame_prompt": (shot.get("prompt_frame") or "") + prop_line,
-            "video_prompt": (shot.get("prompt_video") or "") + prop_line,
+            "video_prompt": video_prompt + prop_line,
             "last_frame_from": shot.get("last_frame_from") or "",
         })
 

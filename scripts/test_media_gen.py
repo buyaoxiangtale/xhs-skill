@@ -299,6 +299,71 @@ class MediaGenTests(unittest.TestCase):
             sheet = mg.audit_clips(root, root / "clips_audit_sheet.jpg")
             self.assertEqual(sheet["clips"], ["clip_01.mp4"])
             self.assertTrue((root / "clips_audit_sheet.jpg").is_file())
+            from PIL import Image
+            with Image.open(root / "clips_audit_sheet.jpg") as im:
+                self.assertGreaterEqual(im.size[0], 360 * 3)
+
+    def test_openai_gateway_url_and_negated_style_words(self):
+        self.assertEqual(
+            mg.openai_image_endpoint("https://gw.example/v1", "edits"),
+            "https://gw.example/v1/images/edits",
+        )
+        self.assertEqual(
+            mg.openai_image_endpoint("https://api.openai.com", "generations"),
+            "https://api.openai.com/v1/images/generations",
+        )
+        self.assertEqual(mg._forbidden_style_hits("no 3d render, clean ink", ["3d render"]), [])
+        self.assertEqual(mg._forbidden_style_hits("a 3d render office", ["3d render"]), ["3d render"])
+        self.assertEqual(mg._optional_complexity(None, ""), "")
+        self.assertEqual(mg._optional_complexity("", "medium"), "")
+        self.assertEqual(mg._optional_complexity(None, "medium"), "medium")
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "out.png"
+            raw = json.dumps({"data": [{"url": "https://cdn.example/a.png"}]}).encode()
+            with mock.patch.object(mg, "_fetch_bytes", return_value=b"PNG") as fetch:
+                mg._write_openai_image(raw, dest, ["secret-key"])
+            self.assertEqual(fetch.call_args.args[0], "https://cdn.example/a.png")
+            self.assertFalse(fetch.call_args.kwargs)
+            self.assertEqual(dest.read_bytes(), b"PNG")
+
+    def test_run_jobs_forwards_style_and_dialogue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref = root / "assets" / "ref.png"
+            ref.parent.mkdir()
+            ref.write_bytes(b"png")
+            spoken = "好……这五年的情分，今天两清。"
+            payload = {"jobs": [{
+                "shot_id": "V5",
+                "style_id": "kr_manhwa_luxury",
+                "dialogue": spoken,
+                "video": "assets/clip_05.mp4",
+                "refs": ["assets/ref.png"],
+                "frame_prompt": "hand above the paper",
+                "video_prompt": "she signs and says the line",
+            }]}
+            jobs = root / "media_jobs.json"
+            jobs.write_text(json.dumps(payload), encoding="utf-8")
+            seen = {}
+
+            def fake_edit(cfg, cfg_path, secrets, **kwargs):
+                kwargs["output"].parent.mkdir(parents=True, exist_ok=True)
+                kwargs["output"].write_bytes(b"frame")
+                seen["edit"] = kwargs
+                return {}
+
+            def fake_video(cfg, cfg_path, secrets, **kwargs):
+                kwargs["output"].write_bytes(b"video")
+                seen["video"] = kwargs
+                return {}
+
+            with mock.patch.object(mg, "run_edit", side_effect=fake_edit), \
+                    mock.patch.object(mg, "run_video", side_effect=fake_video):
+                mg.run_jobs(self.example, root / "m.json", [], jobs_path=jobs, shot_id="V5")
+            self.assertEqual(seen["edit"]["style_id"], "kr_manhwa_luxury")
+            self.assertEqual(seen["edit"]["dialogue"], spoken)
+            self.assertEqual(seen["video"]["dialogue"], spoken)
+            self.assertEqual(seen["video"]["first_frame"].name, "frame_05.png")
 
 
 if __name__ == "__main__":
