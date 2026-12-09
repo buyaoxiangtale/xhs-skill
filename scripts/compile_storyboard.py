@@ -22,6 +22,12 @@ class StoryboardError(ValueError):
 
 
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+# Ordinary spoken shots. Choice cards and CTA cards are not continuous speech.
+_DENSE_CHARS_PER_SEC = 6.5
+_NORMAL_CHARS_PER_SEC = 4.5
+_NORMAL_PAUSE_SEC = 0.8
+_LIP_SYNC_SLACK_SEC = 2.2
+_PACE_SKIP_STAGES = {"choice", "cta"}
 
 
 def _need_str(row: dict, key: str, where: str) -> str:
@@ -48,6 +54,58 @@ def _safe_relative(raw: str, where: str, suffixes: set[str] | None = None) -> st
 def _tail_rel(video_rel: str) -> str:
     path = Path(video_rel)
     return path.with_name(path.stem + "_tail.png").as_posix()
+
+
+def _spoken_char_count(text: str) -> int:
+    """Count speakable units. Punctuation is ignored.
+
+    One Han character is one unit. A run of Latin letters or digits counts as
+    half its length, rounded up, and at least one (Adrian is about 3).
+    """
+    count = 0
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if "\u3400" <= char <= "\u9fff":
+            count += 1
+            index += 1
+            continue
+        if char.isascii() and char.isalnum():
+            end = index + 1
+            while end < length and text[end].isascii() and text[end].isalnum():
+                end += 1
+            count += max(1, (end - index + 1) // 2)
+            index = end
+            continue
+        index += 1
+    return count
+
+
+def _check_line_pace(where: str, stage: str, seconds: float, subtitle: str, lip_sync: bool) -> None:
+    """Reject lines H3 cannot finish, and lip-sync shots that finish then idle."""
+    if stage in _PACE_SKIP_STAGES:
+        return
+    spoken = subtitle.strip()
+    if not spoken:
+        return
+    chars = _spoken_char_count(spoken)
+    if chars <= 0:
+        return
+    rate = chars / seconds
+    if rate > _DENSE_CHARS_PER_SEC:
+        raise StoryboardError(
+            f"{where} 台词过密：{chars} 字 / {seconds:.1f} 秒（{rate:.1f} 字/秒），"
+            f"超过 {_DENSE_CHARS_PER_SEC:g} 字/秒，这句念不完"
+        )
+    if lip_sync:
+        normal = chars / _NORMAL_CHARS_PER_SEC + _NORMAL_PAUSE_SEC
+        extra = seconds - normal
+        if extra > _LIP_SYNC_SLACK_SEC:
+            raise StoryboardError(
+                f"{where} 口型镜留白过长：{seconds:.1f} 秒，按 {chars} 字正常念完约 {normal:.1f} 秒，"
+                f"多出 {extra:.1f} 秒，超过 {_LIP_SYNC_SLACK_SEC:g} 秒，说完会发呆"
+            )
 
 
 def _optional_seed(shot: dict, key: str, where: str) -> int | None:
@@ -120,6 +178,7 @@ def compile_storyboard(
                 raise StoryboardError(f"{where} 的 prompt_video 必须包含字幕原文，或使用 {{dialogue}} 占位")
         if shot.get("lip_sync") is True and subtitle.strip():
             lip_sync += 1
+        _check_line_pace(where, stage, float(seconds), spoken, shot.get("lip_sync") is True)
         video = _safe_relative(_need_str(shot, "video", where), f"{where}.video")
         last_from = str(shot.get("last_frame_from") or "").strip()
         tail_rel = ""
@@ -242,6 +301,102 @@ def compile_storyboard(
     return edit, media_jobs
 
 
+def _viewer_lines(row: dict) -> list[str]:
+    """Surface only what a viewer can read. Prompts and private notes stay out."""
+    lines = []
+    hook = row.get("context_hook")
+    if isinstance(hook, str) and hook.strip():
+        lines.append(f"导读：{hook.strip()}")
+    subtitle = row.get("subtitle") or ""
+    if isinstance(subtitle, str) and subtitle.strip() and row.get("caption") != "none":
+        speaker = row.get("speaker") or ""
+        prefix = f"{speaker}：" if isinstance(speaker, str) and speaker.strip() else ""
+        lines.append(f"字幕：{prefix}{subtitle.strip()}")
+    choice = row.get("choice_overlay")
+    if isinstance(choice, dict):
+        prompt = choice.get("prompt") or ""
+        options = []
+        for index, opt in enumerate(choice.get("options") or []):
+            letter = "ABCD"[index] if index < 4 else str(index + 1)
+            if isinstance(opt, str) and opt.strip():
+                options.append(f"{letter}. {opt.strip()}")
+            elif isinstance(opt, dict) and str(opt.get("text") or "").strip():
+                label = str(opt.get("label") or letter).strip()
+                options.append(f"{label}. {str(opt['text']).strip()}")
+        selected = choice.get("selected")
+        state = "未选择" if selected is None else f"选中第 {selected + 1} 项"
+        badge = choice.get("badge") or ""
+        if isinstance(badge, str) and badge.strip():
+            state += f"，{badge.strip()}"
+        lines.append(f"选项（{state}）：{prompt}" + (("；" + "；".join(options)) if options else ""))
+    stamp = row.get("stamp")
+    if isinstance(stamp, dict) and str(stamp.get("title") or "").strip():
+        badge = str(stamp.get("badge") or "BAD END").strip()
+        lines.append(f"印章：{badge} {str(stamp['title']).strip()}")
+    card = row.get("cta_card")
+    if isinstance(card, dict) and str(card.get("title") or "").strip():
+        parts = [str(card.get(key) or "").strip() for key in ("brand", "title", "subtitle", "prompt", "button")]
+        lines.append("引导卡：" + " / ".join(part for part in parts if part))
+    return lines
+
+
+def render_blind_timeline(data: dict) -> str:
+    """A viewer-only timeline. Understanding notes and generation prompts are omitted."""
+    shots = data.get("shots") if isinstance(data, dict) else None
+    if not isinstance(shots, list):
+        raise StoryboardError("shots 必须是非空数组")
+    lines = [
+        "# 时间轴盲测稿",
+        "",
+        "只记录观众按时间能看到的内容。盲测时只发这一份，不要附理解稿、生成提示词或人设说明。",
+        "",
+        "逐条挑刺，五项都要过。任一项不通过，就打回改 storyboard.json。",
+        "1. 人物认领：每个人为什么在这里。只出现在选项按钮里的名字不算介绍。",
+        "2. 突发设定拦截：身份、继承权、旧仇有没有突然蹦出来，而且这句自己也没把因果说完。",
+        "3. 因果咬合：结尾人物凭什么接得上前面的选择。只报名字、不给动机，不算埋上。",
+        "4. 去说明书腔：有没有「他的××叫某某」这种给观众上课的台词。",
+        "5. 语速时长匹配：用每段秒数对字幕字数，字少会不会说完发呆，字多会不会念不完。口型镜还要能看清脸和嘴。",
+        "",
+    ]
+    cursor = 0.0
+    visible_keys = ("context_hook", "subtitle", "choice_overlay", "stamp", "cta_card")
+    for index, shot in enumerate(shots, 1):
+        if not isinstance(shot, dict):
+            raise StoryboardError(f"镜头 {index} 必须是对象")
+        seconds = shot.get("seconds")
+        duration = float(seconds) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else 0.0
+        start, end = cursor, cursor + duration
+        cursor = end
+        shot_id = str(shot.get("id") or f"V{index}")
+        on_screen = shot.get("on_screen")
+        if not isinstance(on_screen, str) or not on_screen.strip():
+            on_screen = "（本镜未写 on_screen，盲测无法知道画面里是谁）"
+        lines.append(f"## {start:.1f}–{end:.1f}s　{shot_id}")
+        lines.append(f"- 画面：{on_screen.strip()}")
+        cuts = shot.get("cuts") if isinstance(shot.get("cuts"), list) else []
+        if cuts:
+            for key in visible_keys:
+                shot_value = shot.get(key)
+                if shot_value in (None, "", {}):
+                    continue
+                if any(isinstance(cut, dict) and cut.get(key) not in (None, "", {}) for cut in cuts):
+                    continue
+                for item in _viewer_lines({key: shot_value, "speaker": shot.get("speaker"), "caption": shot.get("caption")}):
+                    lines.append(f"- {start:.1f}s {item}")
+            for cut in cuts:
+                if not isinstance(cut, dict):
+                    continue
+                at = cut.get("at") if isinstance(cut.get("at"), (int, float)) and not isinstance(cut.get("at"), bool) else 0.0
+                moment = start + max(0.0, float(at)) * duration
+                for item in _viewer_lines(cut):
+                    lines.append(f"- {moment:.1f}s {item}")
+        else:
+            for item in _viewer_lines(shot):
+                lines.append(f"- {item}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
@@ -261,7 +416,14 @@ def main(argv: list[str] | None = None) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "video-edit.json").write_text(json.dumps(edit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (outdir / "media_jobs.json").write_text(json.dumps(jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"video_edit": str(outdir / "video-edit.json"), "media_jobs": str(outdir / "media_jobs.json"), "shots": len(jobs["jobs"])}, ensure_ascii=False))
+    timeline = outdir / "blind_review_timeline.md"
+    timeline.write_text(render_blind_timeline(data), encoding="utf-8")
+    print(json.dumps({
+        "video_edit": str(outdir / "video-edit.json"),
+        "media_jobs": str(outdir / "media_jobs.json"),
+        "blind_review": str(timeline),
+        "shots": len(jobs["jobs"]),
+    }, ensure_ascii=False))
     return 0
 
 
