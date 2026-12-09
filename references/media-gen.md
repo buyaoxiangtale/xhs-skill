@@ -22,9 +22,18 @@ python scripts/media_gen.py init-private
 python scripts/media_gen.py doctor
 ```
 
+4. **批量生成推荐防限流走法（Windows / VPN 环境）**：
+   - 先用单次 SSH 批量拉取工作流 JSON 到 `~/.xhs-vn-post/workflows/`：
+     ```powershell
+     python scripts/media_gen.py sync-workflows
+     ```
+   - 再开唯一一条持久 SSH 隧道（`ssh -N -o ExitOnForwardFailure=yes -L 8188:127.0.0.1:8188 -L 8189:127.0.0.1:8189 <host>`），在 `~/.xhs-vn-post/media.local.json` 将 `transport` 切为 `"http"` 并设 `"http.local_workflows_dir"` 为本地外置目录路径；全部生成完毕后关闭隧道并恢复 `"transport": "ssh"`。
+
 ---
 
 ## 二、常用命令（`t2i` / `edit` / `video`）
+
+> 所有生成命令均支持可选 `--seed <非负整数>`，用于固定或重抽单镜颜值、动作与口型。
 
 ### 1. 文生图（`t2i`，`:8188`）
 宽高须为 **32 的倍数**（默认 `864×1536` 适合竖版底图，也可指定 `960×1280` 严格 3:4）：

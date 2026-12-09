@@ -112,8 +112,8 @@ def read_config(path):
                     "background", "portraits", "style", "text_overflow", "post", "images",
                     "editorial_brief", "number_notes", "renderer", "theme",
                     "sop_mode", "comment_seed"}, "配置")
-    if "sop_mode" in config and config["sop_mode"] not in {"be_rewrite", "double_be_rewrite"}:
-        raise ConfigError("sop_mode 仅支持 be_rewrite / double_be_rewrite")
+    if "sop_mode" in config and config["sop_mode"] not in {"be_rewrite", "double_be_rewrite", "story_be_cta"}:
+        raise ConfigError("sop_mode 仅支持 be_rewrite / double_be_rewrite / story_be_cta")
     if "comment_seed" in config:
         text_value(config["comment_seed"], "comment_seed", multiline=True)
     if type(config.get("version")) is not int or config["version"] != 1:
@@ -552,7 +552,7 @@ def review_markdown(post, records, warnings, review, *, sop_mode=None, comment_s
               "", "## 话题", "", "  ".join("#" + tag.lstrip("#") for tag in post["tags"]) or "无"]
     if comment_seed:
         lines += ["", "## 评论区冷启动置顶话术", "", comment_seed]
-    if sop_mode in {"be_rewrite", "double_be_rewrite"}:
+    if sop_mode in {"be_rewrite", "double_be_rewrite", "story_be_cta"}:
         lines += [
             "", "## 坏结局 + 平台改写 SOP 必查清单", "",
             "- [ ] 封面/首屏无片头、无 Logo，第一眼看懂绝境与关键抉择",
@@ -591,10 +591,10 @@ def compose(config_path, *, output=None, validate_only=False):
         read_editorial(config, base)
     frames = render_all(config, base, style, font_path, warnings)
     sop_mode = config.get("sop_mode")
-    if sop_mode in {"be_rewrite", "double_be_rewrite"}:
+    if sop_mode in {"be_rewrite", "double_be_rewrite", "story_be_cta"}:
         layouts = [meta.get("layout") for _, meta in frames]
         if layouts.count("bad_end") < 1:
-            warnings.append("be_rewrite / double_be_rewrite 模式建议至少包含 1 张 bad_end 卡（可做 1 个或 2 个坏结局）。")
+            warnings.append(f"{sop_mode} 模式建议至少包含 1 张 bad_end 卡（可做 1 个或 2 个坏结局）。")
         if "rewrite_demo" not in layouts and "choice_ending" not in layouts:
             warnings.append("建议包含 rewrite_demo 实时改写演示卡或 choice_ending 互动引导卡，引导用户去平台做更好的选择。")
     warnings = list(dict.fromkeys(warnings))

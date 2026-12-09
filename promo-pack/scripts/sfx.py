@@ -206,6 +206,21 @@ def sfx_typing(out_dir: Path, seconds: float = 1.4) -> Path:
     return out
 
 
+def sfx_click(out_dir: Path) -> Path:
+    """互动选项点击确认音效：0.18s 清脆高频微触 + 轻柔低频落地。"""
+    out = out_dir / "sfx_click.wav"
+    run_checked([
+        "-f", "lavfi", "-i", "sine=frequency=1480:duration=0.055",
+        "-f", "lavfi", "-i", "sine=frequency=210:duration=0.14",
+        "-filter_complex",
+        "[0:a]volume=0.58,afade=t=out:st=0.008:d=0.047[hi];"
+        "[1:a]volume=0.38,adelay=16|16,afade=t=out:st=0.02:d=0.12[lo];"
+        "[hi][lo]amix=inputs=2:duration=longest:normalize=0,apad=pad_dur=0.04[a]",
+        "-map", "[a]", "-t", "0.18", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out),
+    ], what="合成选项点击音效")
+    return out
+
+
 def silence(out: Path, seconds: float) -> Path:
     run(["-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo",
          "-t", f"{seconds:.3f}", "-c:a", "pcm_s16le", str(out)])

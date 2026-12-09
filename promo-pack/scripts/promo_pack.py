@@ -334,10 +334,11 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
     fps = int(vcfg.get("fps", 30))
     counts = timing(shots, fps, vcfg.get("max_seconds", 60))
     sop_report = None
-    if pack.get("sop_mode") in {"be_rewrite", "double_be_rewrite"}:
-        sop_report = validate_double_be_sop(shots, counts, fps)
+    sop_mode = pack.get("sop_mode")
+    if sop_mode in {"be_rewrite", "double_be_rewrite", "story_be_cta"}:
+        sop_report = validate_double_be_sop(shots, counts, fps, sop_mode=sop_mode)
         if not sop_report["ok"]:
-            raise ValueError("坏结局改写 SOP 校验未通过：" + "；".join(sop_report["errors"]))
+            raise ValueError(f"{sop_mode} SOP 校验未通过：" + "；".join(sop_report["errors"]))
     cache.mkdir(parents=True, exist_ok=True)
     mp4 = out / "video" / "promo.mp4"
     mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -370,27 +371,50 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
             offset += length
         make_preview(images, str(out / "storyboard.jpg"), thumb_w=270, cols=4)
         if sop_report is not None:
-            timeline += [
-                "", "## 坏结局 + 平台改写 SOP 质检", "",
-                f"- 总时长：{sop_report['metrics']['total_seconds']}s（单BE推荐 25–38s，双BE推荐 35–45s，上限 50s）",
-                f"- 实时改写/好选项引导露出时刻：{sop_report['metrics']['rewrite_start_seconds']}s",
-                f"- 坏结局数量：{sop_report['metrics']['be_count']} 个",
-            ]
-            for warn in sop_report["warnings"]:
-                timeline.append(f"- ⚠️ {warn}")
-            if pack.get("comment_seed"):
-                timeline += ["", "### 评论区冷启动置顶话术", "", pack["comment_seed"]]
-            timeline += [
-                "", "### 上线前 8 项必查", "",
-                "- [ ] 前 3 秒无片头、无 Logo，第一眼看懂危机",
-                "- [ ] 总时长 <= 45 秒，无超过 2 秒的静音或静态冷场",
-                "- [ ] 坏结局（1 个高冲击或 2 个递进）憋屈/意难平情绪充分",
-                "- [ ] `if_line` 输入框/好选项引导在手机竖屏清晰可读",
-                "- [ ] 实时改写新结局只演反转起势，把做出好结局的机会留给平台用户",
-                "- [ ] 核心字幕、选项与输入框避开底部 22% 与右侧 15% 平台 UI 遮挡区",
-                "- [ ] 手机实测点击主页链接 3 秒直达同款节点且免登录首体验",
-                "- [ ] 评论区已备好置顶互动引导评论",
-            ]
+            if sop_mode == "story_be_cta":
+                timeline += [
+                    "", "## 全视频故事 → 坏结局 → 平台弹窗 SOP 质检", "",
+                    f"- 总时长：{sop_report['metrics']['total_seconds']}s（推荐 35–55s，上限 60s）",
+                    f"- 全视频片段占比：{round(sop_report['metrics']['video_cut_ratio'] * 100)}%",
+                    f"- 互动选错时刻：{sop_report['metrics']['choice_start_seconds']}s",
+                    f"- 坏结局爆发时刻：{sop_report['metrics']['be_start_seconds']}s（坏结局数量：{sop_report['metrics']['be_count']} 个）",
+                    f"- 结尾平台弹窗露出时刻：{sop_report['metrics']['cta_start_seconds']}s",
+                ]
+                for warn in sop_report["warnings"]:
+                    timeline.append(f"- ⚠️ {warn}")
+                if pack.get("comment_seed"):
+                    timeline += ["", "### 评论区冷启动置顶话术", "", pack["comment_seed"]]
+                timeline += [
+                    "", "### 上线前必查清单", "",
+                    "- [ ] 前 3 秒无片头、无 Logo、无平台弹窗，直接进入故事表演",
+                    "- [ ] 关键转折处 `choice_overlay` 选项字号清晰、故意选错点击反馈明确",
+                    "- [ ] 坏结局之前故事因果完整，观众能共情为何憋屈",
+                    "- [ ] 结尾 `cta_card` 避开底部 22% 与右侧 15% 平台 UI 遮挡区",
+                    "- [ ] 主页/评论区导流链接已实测可直达同款节点并允许自由改写",
+                    "- [ ] 评论区已备好置顶互动引导评论",
+                ]
+            else:
+                timeline += [
+                    "", "## 坏结局 + 平台改写 SOP 质检", "",
+                    f"- 总时长：{sop_report['metrics']['total_seconds']}s（单BE推荐 25–38s，双BE推荐 35–45s，上限 50s）",
+                    f"- 实时改写/好选项引导露出时刻：{sop_report['metrics']['rewrite_start_seconds']}s",
+                    f"- 坏结局数量：{sop_report['metrics']['be_count']} 个",
+                ]
+                for warn in sop_report["warnings"]:
+                    timeline.append(f"- ⚠️ {warn}")
+                if pack.get("comment_seed"):
+                    timeline += ["", "### 评论区冷启动置顶话术", "", pack["comment_seed"]]
+                timeline += [
+                    "", "### 上线前 8 项必查", "",
+                    "- [ ] 前 3 秒无片头、无 Logo，第一眼看懂危机",
+                    "- [ ] 总时长 <= 45 秒，无超过 2 秒的静音或静态冷场",
+                    "- [ ] 坏结局（1 个高冲击或 2 个递进）憋屈/意难平情绪充分",
+                    "- [ ] `if_line` 输入框/好选项引导在手机竖屏清晰可读",
+                    "- [ ] 实时改写新结局只演反转起势，把做出好结局的机会留给平台用户",
+                    "- [ ] 核心字幕、选项与输入框避开底部 22% 与右侧 15% 平台 UI 遮挡区",
+                    "- [ ] 手机实测点击主页链接 3 秒直达同款节点且免登录首体验",
+                    "- [ ] 评论区已备好置顶互动引导评论",
+                ]
         (out / "剪辑时间表.md").write_text("\n".join(timeline) + "\n", "utf-8")
         cover_dir = out / "covers"
         cover_dir.mkdir(exist_ok=True)
@@ -716,8 +740,40 @@ def video_public_text(shots):
         for choice in shot.get("choices", []):
             yield where, choice
         for j, cut in enumerate(shot.get("cuts", []), 1):
+            cut_where = f"{where}第 {j} 镜"
             if cut.get("headline"):
-                yield f"{where}第 {j} 镜题字", cut["headline"]
+                yield f"{cut_where}题字", cut["headline"]
+            if cut.get("subtitle"):
+                yield f"{cut_where}字幕", cut["subtitle"]
+            if cut.get("speaker"):
+                yield f"{cut_where}说话人", cut["speaker"]
+            if cut.get("context_hook"):
+                yield f"{cut_where}导读", cut["context_hook"]
+            if cut.get("rewind_label"):
+                yield f"{cut_where}倒带标签", cut["rewind_label"]
+            stamp = cut.get("stamp")
+            if isinstance(stamp, dict):
+                for key in ("badge", "title"):
+                    if stamp.get(key):
+                        yield f"{cut_where}印章", stamp[key]
+            rb = cut.get("rewrite_box")
+            if isinstance(rb, dict):
+                for key in ("brand", "prompt", "status"):
+                    if rb.get(key):
+                        yield f"{cut_where}改写框", rb[key]
+            co = cut.get("choice_overlay")
+            if isinstance(co, dict):
+                for key in ("prompt", "badge"):
+                    if co.get(key):
+                        yield f"{cut_where}选项框", co[key]
+                for opt in co.get("options", []):
+                    if isinstance(opt, dict) and opt.get("text"):
+                        yield f"{cut_where}选项", opt["text"]
+            cc = cut.get("cta_card")
+            if isinstance(cc, dict):
+                for key in ("brand", "title", "subtitle", "prompt", "button"):
+                    if cc.get(key):
+                        yield f"{cut_where}弹窗", cc[key]
 
 
 def cmd_check(args) -> int:

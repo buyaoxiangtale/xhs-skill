@@ -1,0 +1,185 @@
+{
+  "sop_mode": "story_be_cta",
+  "lang": "zh",
+  "theme": "noir_cinema",
+  "accent": "#d4b88c",
+  "comment_seed": "明明有反杀选项偏偏选了忍让，看得我血压都要上来了……如果是你，这一步你会选哪个，或者在 if_line 里直接输入什么台词？",
+  "music": "assets/bgm.wav",
+  "segments": [
+    {
+      "stage": "story",
+      "purpose": "第一幕（0-4.8s）：建立主角付出与悬念（前3秒零Logo、零弹窗），H3原生台词交代动机",
+      "seconds": 4.8,
+      "music": 0.85,
+      "shots": [
+        {
+          "at": 0.0,
+          "video": "assets/clip_01_setup.mp4",
+          "start": 0.0,
+          "clip_audio": true,
+          "clip_gain": 1.0,
+          "speaker": "主角",
+          "subtitle": "熬过这最后一关，他答应过的承诺就该兑现了吧。",
+          "caption": "subtitle"
+        }
+      ]
+    },
+    {
+      "stage": "story",
+      "purpose": "第二幕（4.8-14.4s）：核心冲突正面爆发，反派登场施压挑衅",
+      "seconds": 4.8,
+      "music": 0.90,
+      "shots": [
+        {
+          "at": 0.0,
+          "video": "assets/clip_02_conflict.mp4",
+          "start": 0.0,
+          "clip_audio": true,
+          "clip_gain": 1.0,
+          "speaker": "对手",
+          "subtitle": "醒醒吧，你的功劳早就写进别人的履历里了。",
+          "caption": "subtitle"
+        }
+      ]
+    },
+    {
+      "stage": "choice",
+      "purpose": "第三幕（14.4-19.2s）：关键转折弹出3个选项，先展示后以点击音效故意选中最憋屈的错误项 A",
+      "seconds": 4.8,
+      "music": 0.92,
+      "effects": [
+        {"path": "assets/sfx_click.wav", "at": 2.6, "gain": 0.90}
+      ],
+      "shots": [
+        {
+          "at": 0.0,
+          "video": "assets/clip_03_choice.mp4",
+          "start": 0.0,
+          "clip_audio": true,
+          "clip_gain": 1.0,
+          "caption": "none",
+          "choice_overlay": {
+            "prompt": "关键抉择 · 你要怎么做？",
+            "options": [
+              "隐忍退让，签字保持最后体面",
+              "当场掀桌，公开所有核心证据",
+              "拨通死对头电话，联合直接反杀"
+            ],
+            "selected": null
+          }
+        },
+        {
+          "at": 0.54,
+          "video": "assets/clip_03_choice.mp4",
+          "start": 2.59,
+          "clip_audio": true,
+          "clip_gain": 1.0,
+          "caption": "none",
+          "choice_overlay": {
+            "prompt": "关键抉择 · 你要怎么做？",
+            "options": [
+              "隐忍退让，签字保持最后体面",
+              "当场掀桌，公开所有核心证据",
+              "拨通死对头电话，联合直接反杀"
+            ],
+            "selected": 0,
+            "badge": "误选此项"
+          }
+        }
+      ]
+    },
+    {
+      "stage": "story",
+      "purpose": "第四幕前段（19.2-28.8s）：演绎选错 A 后的痛苦决断与真相背刺",
+      "seconds": 4.8,
+      "music": 0.95,
+      "shots": [
+        {
+          "at": 0.0,
+          "video": "assets/clip_04_fallout.mp4",
+          "start": 0.0,
+          "clip_audio": true,
+          "clip_gain": 1.0,
+          "speaker": "主角",
+          "subtitle": "好……这几年的情分，今天两清。",
+          "caption": "subtitle"
+        }
+      ]
+    },
+    {
+      "stage": "story",
+      "purpose": "第四幕中段（24.0-28.8s）：揭露暗算与背刺真相，把委屈推向顶点",
+      "seconds": 4.8,
+      "music": 0.98,
+      "shots": [
+        {
+          "at": 0.0,
+          "video": "assets/clip_05_betrayal.mp4",
+          "start": 0.0,
+          "clip_audio": true,
+          "clip_gain": 1.0,
+          "speaker": "反派",
+          "subtitle": "你真以为签完字就能全身而退？",
+          "caption": "subtitle"
+        }
+      ]
+    },
+    {
+      "stage": "be",
+      "purpose": "第四幕收尾（28.8-33.8s）：选错代价爆发，绝境跌入坏结局并落印 BAD END",
+      "seconds": 5.0,
+      "music": 1.0,
+      "effects": [
+        {"path": "assets/sfx_impact.wav", "at": 1.8, "gain": 0.90}
+      ],
+      "shots": [
+        {
+          "at": 0.0,
+          "video": "assets/clip_06_bad_end.mp4",
+          "start": 0.0,
+          "clip_audio": true,
+          "clip_gain": 1.0,
+          "transition": "flash_white",
+          "speaker": "旁白",
+          "subtitle": "她退让换来的不是体面，而是被彻底踢出局。",
+          "stamp": {"badge": "BAD END", "title": "坏结局：满盘皆输", "tone": "crimson"},
+          "caption": "subtitle"
+        }
+      ]
+    },
+    {
+      "stage": "cta",
+      "purpose": "第五幕（33.8-40.8s）：坏结局之后切入尾声悬念，自然弹出 if_line 改写引导卡",
+      "seconds": 7.0,
+      "music": 0.95,
+      "effects": [
+        {"path": "assets/sfx_drum.wav", "at": 0.2, "gain": 0.85}
+      ],
+      "shots": [
+        {
+          "at": 0.0,
+          "video": "assets/clip_07_cta_hook.mp4",
+          "start": 0.0,
+          "clip_audio": true,
+          "clip_gain": 1.0,
+          "transition": "flash_white",
+          "speaker": "神秘人物",
+          "subtitle": "这通电话，我等很久了。",
+          "caption": "subtitle"
+        },
+        {
+          "at": 0.65,
+          "image": "assets/frame_07_tail.png",
+          "caption": "none",
+          "cta_card": {
+            "brand": "if_line · AI 互动视觉小说",
+            "title": "不服这个坏结局？",
+            "subtitle": "回到刚刚的抉择点，或直接输入一句话重写反转",
+            "prompt": "撕碎协议，打给死对头反杀……",
+            "button": "来 if_line 写下你自己的剧情"
+          }
+        }
+      ]
+    }
+  ]
+}

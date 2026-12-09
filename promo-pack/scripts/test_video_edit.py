@@ -5,9 +5,9 @@ import unittest
 
 from PIL import Image
 
-from promo_pack import plan_shots
+from promo_pack import plan_shots, video_public_text
 import sfx
-from video_edit import camera_frame, cut_frames, read_edit, timing, validate_double_be_sop
+from video_edit import camera_frame, compose_audio, cut_frames, read_edit, timing, validate_double_be_sop
 
 
 class VideoEditTests(unittest.TestCase):
@@ -130,8 +130,94 @@ class VideoEditTests(unittest.TestCase):
             sfx.find_ffmpeg()
         except RuntimeError:
             return
-        for fn in (sfx.sfx_rewind, sfx.sfx_impact, sfx.sfx_typing):
+        for fn in (sfx.sfx_rewind, sfx.sfx_impact, sfx.sfx_typing, sfx.sfx_click):
             wav = fn(self.dir)
             self.assertTrue(wav.is_file())
-            self.assertGreater(sfx.audio_duration(str(wav)), 0.2)
+            self.assertGreater(sfx.audio_duration(str(wav)), 0.1)
+
+    def test_story_be_cta_sop_choice_overlay_and_clip_audio(self):
+        try:
+            sfx.find_ffmpeg()
+        except RuntimeError:
+            self.skipTest("ffmpeg unavailable")
+
+        clip_with_audio = self.dir / "clip_audio.mp4"
+        sfx.run_checked([
+            "-f", "lavfi", "-i", "color=c=0x162030:s=128x192:r=30:d=2.2",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=2.2:sample_rate=48000",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+            str(clip_with_audio),
+        ], what="合成测试有声视频")
+
+        clip_silent = self.dir / "clip_silent.mp4"
+        sfx.run_checked([
+            "-f", "lavfi", "-i", "color=c=0x162030:s=128x192:r=30:d=1.2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(clip_silent),
+        ], what="合成测试静音视频")
+
+        bgm = sfx.make_bgm_loop(self.dir, bar_seconds=1.5)
+        story_data = {
+            "sop_mode": "story_be_cta",
+            "lang": "zh",
+            "music": bgm.name,
+            "segments": [
+                {"stage": "story", "purpose": "开场铺垫", "seconds": 10.0, "music": 0.9,
+                 "shots": [{"at": 0, "video": clip_with_audio.name, "clip_audio": True,
+                            "speaker": "主角", "subtitle": "这些年我都忍下来了。", "caption": "subtitle"}]},
+                {"stage": "choice", "purpose": "关键抉择故意选错", "seconds": 6.0, "music": 0.9,
+                 "shots": [
+                     {"at": 0, "video": clip_with_audio.name, "clip_audio": True, "caption": "none",
+                      "choice_overlay": {"prompt": "怎么选？", "options": ["忍让签字", "当场反杀"], "selected": None}},
+                     {"at": 0.5, "video": clip_with_audio.name, "clip_audio": True, "caption": "none",
+                      "choice_overlay": {"prompt": "怎么选？", "options": ["忍让签字", "当场反杀"], "selected": 0, "badge": "误选"}},
+                 ]},
+                {"stage": "story", "purpose": "选错代价", "seconds": 6.0, "music": 0.95,
+                 "shots": [{"at": 0, "video": clip_with_audio.name, "clip_audio": True,
+                            "speaker": "主角", "subtitle": "好，今天两清。", "caption": "subtitle"}]},
+                {"stage": "be", "purpose": "坏结局爆发", "seconds": 8.0, "music": 1.0,
+                 "shots": [{"at": 0, "video": clip_with_audio.name, "clip_audio": True,
+                            "stamp": {"badge": "BAD END", "title": "坏结局：满盘皆输"}, "caption": "none"}]},
+                {"stage": "cta", "purpose": "结尾弹窗引导", "seconds": 6.0, "music": 0.95,
+                 "shots": [{"at": 0, "video": clip_with_audio.name, "clip_audio": True, "caption": "none",
+                            "cta_card": {"brand": "if_line", "title": "不服这个结局？", "button": "来写你的剧情"}}]},
+            ],
+        }
+        self.edit.write_text(json.dumps(story_data, ensure_ascii=False), "utf-8")
+        parsed = read_edit(self.edit, self.pack)
+        counts = timing(parsed["edit_segments"], 30, 60)
+        report = validate_double_be_sop(parsed["edit_segments"], counts, 30, sop_mode="story_be_cta")
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["metrics"]["video_cut_ratio"], 1.0)
+        self.assertEqual(report["metrics"]["choice_start_seconds"], 10.0)
+        self.assertEqual(report["metrics"]["be_start_seconds"], 22.0)
+        self.assertEqual(report["metrics"]["cta_start_seconds"], 30.0)
+
+        track = compose_audio(parsed["edit_segments"], counts, 30, parsed["edit_music"], self.dir)
+        loud_ok, _ = sfx.audio_loudness(track)
+        self.assertTrue(loud_ok)
+
+        # Public text extraction covers subtitle, choice_overlay, and cta_card.
+        plan = plan_shots({**self.pack, **parsed})
+        public_texts = "\n".join(txt for _, txt in video_public_text(plan))
+        for expected in ("这些年我都忍下来了。", "忍让签字", "误选", "不服这个结局？", "来写你的剧情"):
+            self.assertIn(expected, public_texts)
+
+        # Silent clip rejects clip_audio=True.
+        bad_audio = json.loads(json.dumps(story_data))
+        bad_audio["segments"][0]["shots"][0]["video"] = clip_silent.name
+        self.edit.write_text(json.dumps(bad_audio, ensure_ascii=False), "utf-8")
+        with self.assertRaisesRegex(ValueError, "缺少原生音轨"):
+            read_edit(self.edit, self.pack)
+
+        # Violation: CTA before BE and brand in first 3s.
+        bad_order = json.loads(json.dumps(story_data))
+        bad_order["segments"][0]["shots"][0]["cta_card"] = {"title": "if_line 抢跑弹窗"}
+        bad_order["segments"][4]["stage"] = "story"
+        bad_order["segments"][4]["shots"][0].pop("cta_card")
+        self.edit.write_text(json.dumps(bad_order, ensure_ascii=False), "utf-8")
+        bad_parsed = read_edit(self.edit, self.pack)
+        bad_counts = timing(bad_parsed["edit_segments"], 30, 60)
+        bad_report = validate_double_be_sop(bad_parsed["edit_segments"], bad_counts, 30, sop_mode="story_be_cta")
+        self.assertFalse(bad_report["ok"])
+        self.assertGreaterEqual(len(bad_report["errors"]), 2)
 

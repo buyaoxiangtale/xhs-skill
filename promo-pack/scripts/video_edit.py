@@ -27,19 +27,76 @@ def number(value, low, high, where):
     return value
 
 
+def _parse_choice_overlay(raw, where):
+    if raw is None:
+        return None
+    fields(raw, {"prompt", "options", "selected", "badge"}, where)
+    options = raw.get("options")
+    if not isinstance(options, list) or not 2 <= len(options) <= 4:
+        raise ValueError(f"{where}.options 须为 2–4 项数组")
+    norm_options = []
+    letters = "ABCD"
+    for idx, opt in enumerate(options):
+        if isinstance(opt, str):
+            if not opt.strip():
+                raise ValueError(f"{where}.options[{idx}] 不能为空")
+            norm_options.append({"label": letters[idx], "text": opt})
+        elif isinstance(opt, dict):
+            fields(opt, {"label", "text"}, f"{where}.options[{idx}]")
+            text = opt.get("text")
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError(f"{where}.options[{idx}].text 不能为空")
+            label = opt.get("label", letters[idx])
+            if not isinstance(label, str) or not label.strip():
+                raise ValueError(f"{where}.options[{idx}].label 不能为空")
+            norm_options.append({"label": label, "text": text})
+        else:
+            raise ValueError(f"{where}.options[{idx}] 须为字符串或对象")
+    selected = raw.get("selected")
+    if selected is not None:
+        if type(selected) is not int or not 0 <= selected < len(norm_options):
+            raise ValueError(f"{where}.selected 须为有效选项索引 0–{len(norm_options) - 1}")
+    prompt = raw.get("prompt", "")
+    badge = raw.get("badge", "")
+    if not isinstance(prompt, str) or not isinstance(badge, str):
+        raise ValueError(f"{where}.prompt / badge 应为字符串")
+    return {"prompt": prompt, "options": norm_options, "selected": selected, "badge": badge}
+
+
+def _parse_cta_card(raw, where):
+    if raw is None:
+        return None
+    fields(raw, {"brand", "title", "subtitle", "prompt", "button"}, where)
+    title = raw.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError(f"{where}.title 不能为空")
+    for key in ("brand", "subtitle", "prompt", "button"):
+        val = raw.get(key, "")
+        if not isinstance(val, str):
+            raise ValueError(f"{where}.{key} 应为字符串")
+    return {
+        "brand": raw.get("brand", "if_line · AI 互动视觉小说"),
+        "title": title,
+        "subtitle": raw.get("subtitle", ""),
+        "prompt": raw.get("prompt", ""),
+        "button": raw.get("button", "去 if_line 改写剧情"),
+    }
+
+
 def read_edit(path, pack):
     """Resolve local media, preserve exact dialogue and version the authored edit."""
     content = path.read_bytes()
     data = json.loads(content.decode("utf-8-sig"))
     fields(data, {"segments", "music", "accent", "theme", "sop_mode", "lang", "comment_seed"}, "剪辑稿")
-    if "sop_mode" in data and data["sop_mode"] not in {"be_rewrite", "double_be_rewrite"}:
-        raise ValueError("sop_mode 仅支持 be_rewrite / double_be_rewrite")
+    if "sop_mode" in data and data["sop_mode"] not in {"be_rewrite", "double_be_rewrite", "story_be_cta"}:
+        raise ValueError("sop_mode 仅支持 be_rewrite / double_be_rewrite / story_be_cta")
     if "lang" in data and data["lang"] not in {"zh", "en"}:
         raise ValueError("lang 仅支持 zh / en")
     if "comment_seed" in data and (not isinstance(data["comment_seed"], str) or not data["comment_seed"].strip()):
         raise ValueError("comment_seed 须为非空字符串")
     digest = hashlib.sha256(pack["story_digest"].encode() + content)
     assets = set()
+    clip_audio_assets = set()
 
     def media(value, where, stream):
         if not isinstance(value, str) or not value.strip():
@@ -65,8 +122,8 @@ def read_edit(path, pack):
         where = f"段 {i}"
         fields(segment, {"scene", "purpose", "seconds", "tail", "music", "effects", "shots", "stage"}, where)
         stage = segment.get("stage")
-        if stage is not None and stage not in {"hook", "be", "be1", "be2", "rewrite", "cta"}:
-            raise ValueError(f"{where}.stage 仅支持 hook / be / be1 / be2 / rewrite / cta")
+        if stage is not None and stage not in {"hook", "story", "choice", "be", "be1", "be2", "rewrite", "cta"}:
+            raise ValueError(f"{where}.stage 仅支持 hook / story / choice / be / be1 / be2 / rewrite / cta")
         purpose = segment.get("purpose")
         if not isinstance(purpose, str) or not purpose.strip():
             raise ValueError(f"{where} 请说明这段在叙事中做什么")
@@ -100,7 +157,8 @@ def read_edit(path, pack):
         cuts = []
         for shot in shots:
             fields(shot, {"at", "image", "video", "start", "camera", "caption", "headline", "fade",
-                          "context_hook", "stamp", "rewind_label", "rewrite_box", "transition"}, where)
+                          "context_hook", "stamp", "rewind_label", "rewrite_box", "transition",
+                          "clip_audio", "clip_gain", "subtitle", "speaker", "choice_overlay", "cta_card"}, where)
             at = number(shot.get("at", 0), 0, .99, f"{where}.at")
             if (not cuts and at != 0) or (cuts and at <= cuts[-1]["at"]):
                 raise ValueError(f"{where} 首镜从 0 开始，后续画面切点须严格递增")
@@ -112,9 +170,25 @@ def read_edit(path, pack):
                 raise ValueError(f"{where} 需要 image、video 或 scene")
             if "start" in shot and not clip:
                 raise ValueError(f"{where} start 仅用于 video")
+            clip_audio = shot.get("clip_audio", False)
+            if not isinstance(clip_audio, bool):
+                raise ValueError(f"{where}.clip_audio 须为布尔值")
+            if clip_audio and not clip:
+                raise ValueError(f"{where}.clip_audio 仅用于 video")
+            if "clip_gain" in shot and not clip:
+                raise ValueError(f"{where}.clip_gain 仅用于 video")
+            clip_gain = number(shot.get("clip_gain", 1.0), 0, 2, f"{where}.clip_gain")
+            if clip_audio and clip:
+                clip_audio_assets.add(Path(clip))
+            subtitle = shot.get("subtitle", "")
+            if not isinstance(subtitle, str):
+                raise ValueError(f"{where}.subtitle 应为文字")
+            speaker = shot.get("speaker", "")
+            if not isinstance(speaker, str):
+                raise ValueError(f"{where}.speaker 应为文字")
             caption = shot.get("caption", "subtitle")
-            if caption not in {"subtitle", "dialogue", "none"} or (caption == "none" and origin.get("caption")):
-                raise ValueError(f"{where} 有介绍词的镜头必须完整显示字幕（subtitle 或 dialogue）")
+            if caption not in {"subtitle", "dialogue", "none"} or (caption == "none" and (origin.get("caption") or subtitle.strip())):
+                raise ValueError(f"{where} 有介绍词或字幕的镜头必须完整显示字幕（subtitle 或 dialogue）")
             headline = shot.get("headline", "")
             if not isinstance(headline, str):
                 raise ValueError(f"{where} headline 应为文字")
@@ -139,16 +213,21 @@ def read_edit(path, pack):
                 fields(rewrite_box, {"brand", "prompt", "status"}, f"{where}.rewrite_box")
                 if not isinstance(rewrite_box.get("prompt"), str) or not rewrite_box["prompt"].strip():
                     raise ValueError(f"{where}.rewrite_box.prompt 不能为空")
+            choice_overlay = _parse_choice_overlay(shot.get("choice_overlay"), f"{where}.choice_overlay")
+            cta_card = _parse_cta_card(shot.get("cta_card"), f"{where}.cta_card")
             rewind_label = shot.get("rewind_label", "")
             if not isinstance(rewind_label, str):
                 raise ValueError(f"{where}.rewind_label 应为文字")
             cuts.append({"at": at, "image": still, "video": clip, "camera": camera,
                          "start": number(shot.get("start", 0), 0, 3600, f"{where}.start"),
                          "fade": number(shot.get("fade", 0), 0, 1, f"{where}.fade"),
+                         "clip_audio": clip_audio, "clip_gain": clip_gain,
+                         "subtitle": subtitle, "speaker": speaker,
                          "caption": caption, "headline": headline,
                          "context_hook": shot.get("context_hook", ""),
                          "stamp": stamp, "rewind_label": rewind_label,
-                         "rewrite_box": rewrite_box, "transition": transition})
+                         "rewrite_box": rewrite_box, "choice_overlay": choice_overlay,
+                         "cta_card": cta_card, "transition": transition})
         result.append({**origin, "kind": "edit", "scene": index, "purpose": purpose, "stage": stage,
                        "audio": voice["path"] if voice else None, "voice_text": voice["text"] if voice else "",
                        "seconds": seconds, "tail": tail, "music_level": bed, "effects": effects, "cuts": cuts})
@@ -158,6 +237,8 @@ def read_edit(path, pack):
                 im.verify()
         elif not sfx.probe(str(target)).get(stream):
             raise ValueError(f"媒体无法读取 {stream}：{target}")
+        if target in clip_audio_assets and not sfx.probe(str(target)).get("audio"):
+            raise ValueError(f"视频缺少原生音轨，无法启用 clip_audio：{target}")
         digest.update(str(target).encode())
         with target.open("rb") as handle:
             while chunk := handle.read(1024 * 1024):
@@ -204,31 +285,57 @@ def compose_audio(shots, counts, fps, music, tmp):
     elapsed = 0
     music_seconds = sfx.audio_duration(music) if music else 0
     music_db = sfx.audio_loudness(music)[1] if music else 0
+    clip_db_cache = {}
     for i, (shot, count) in enumerate(zip(shots, counts)):
         duration = count / fps
         voice = shot.get("audio")
         args = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
         filters = []
         lanes = ["[0:a]"]
+        spoken_levels = []
         if voice:
             args += ["-i", voice]
             lanes.append("[1:a]")
+            spoken_levels.append(sfx.audio_loudness(voice)[1])
+        for cut, begin, end in cut_frames(shot, count):
+            if cut.get("video") and cut.get("clip_audio"):
+                cut_dur = (end - begin) / fps
+                fade_c = min(0.025, cut_dur / 4)
+                delay_ms = round(begin / fps * 1000)
+                idx = len(args) // 2 if "-stream_loop" not in args else None
+                # Count actual -i inputs reliably by tracking input index.
+                in_idx = sum(1 for tok in args if tok == "-i")
+                args += ["-ss", f"{cut['start']:.5f}", "-t", f"{cut_dur:.6f}", "-i", cut["video"]]
+                fade_out_st = max(0.0, cut_dur - fade_c)
+                filters.append(
+                    f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                    f"volume={cut['clip_gain']:.4f},"
+                    f"afade=t=in:st=0:d={fade_c:.4f},"
+                    f"afade=t=out:st={fade_out_st:.5f}:d={fade_c:.4f},"
+                    f"adelay={delay_ms}|{delay_ms}[ca{in_idx}]"
+                )
+                lanes.append(f"[ca{in_idx}]")
+                vpath = cut["video"]
+                if vpath not in clip_db_cache:
+                    has_snd, mean_db = sfx.audio_loudness(vpath)
+                    clip_db_cache[vpath] = mean_db if has_snd else -24.0
+                spoken_levels.append(clip_db_cache[vpath])
         for cue in shot["effects"]:
-            idx = len(lanes)
+            in_idx = sum(1 for tok in args if tok == "-i")
             args += ["-i", cue["path"]]
-            filters.append(f"[{idx}:a]volume={cue['gain']},adelay={round(cue['at'] * 1000)}:all=1[a{idx}]")
-            lanes.append(f"[a{idx}]")
+            filters.append(f"[{in_idx}:a]volume={cue['gain']},adelay={round(cue['at'] * 1000)}:all=1[a{in_idx}]")
+            lanes.append(f"[a{in_idx}]")
         if music and shot["music_level"] > 0:
             if music_seconds <= 0:
                 raise ValueError("无法读取配乐长度")
             gain = shot["music_level"]
-            if voice:
-                voice_db = sfx.audio_loudness(voice)[1]
-                gain = min(gain, 10 ** ((voice_db - 16 - music_db) / 20))
-            idx = len(lanes)
+            if spoken_levels:
+                ref_db = min(spoken_levels)
+                gain = min(gain, 10 ** ((ref_db - 16 - music_db) / 20))
+            in_idx = sum(1 for tok in args if tok == "-i")
             args += ["-stream_loop", "-1", "-ss", f"{elapsed % music_seconds:.5f}", "-i", music]
             fade = min(.08, duration / 3)
-            filters.append(f"[{idx}:a]volume={gain:.6f},atrim=duration={duration:.6f},"
+            filters.append(f"[{in_idx}:a]volume={gain:.6f},atrim=duration={duration:.6f},"
                            f"afade=d={fade:.4f},afade=t=out:st={duration - fade:.5f}:d={fade:.4f}[bed]")
             lanes.append("[bed]")
         filters.append("".join(lanes) + f"amix=inputs={len(lanes)}:normalize=0,"
@@ -267,7 +374,8 @@ def text_layer(shot, cut, prof, font, accent, theme_id="noir_cinema"):
         face = get_font(font, round(w * .062))
         if len(wrap(title, face, width)) > 3:
             raise ValueError("屏幕标题太长，请缩成三行以内")
-    caption = shot.get("caption")
+    caption = "" if cut["caption"] == "none" else (cut.get("subtitle") or shot.get("caption") or "")
+    speaker = cut.get("speaker") or shot.get("speaker") or ""
     if caption and cut["caption"] != "dialogue":
         face = get_font(font, round(w * .045))
         lines = wrap(caption, face, width)
@@ -297,7 +405,7 @@ def text_layer(shot, cut, prof, font, accent, theme_id="noir_cinema"):
             draw.text((left + 22, top + 13 + step * i), line, font=face, fill=accent)
     if caption and cut["caption"] == "dialogue":
         from render import draw_dialogue
-        draw_dialogue(layer, prof, shot.get("speaker") or "", caption, font, advance=False, box_alpha=210)
+        draw_dialogue(layer, prof, speaker, caption, font, advance=False, box_alpha=210)
     elif caption:
         face = get_font(font, round(w * .045))
         lines = wrap(caption, face, width)
@@ -307,10 +415,9 @@ def text_layer(shot, cut, prof, font, accent, theme_id="noir_cinema"):
         draw.rounded_rectangle((left, top, right, bottom), radius=16, fill=(12, 18, 24, 210))
         for i, line in enumerate(lines):
             draw.text((left + 22, top + 12 + i * step), line, font=face, fill="white")
-        if shot.get("source", {}).get("role") == "quote":
-            name = shot.get("speaker", "")
+        if (shot.get("source", {}).get("role") == "quote" or cut.get("speaker")) and speaker and speaker != "旁白":
             tag = get_font(font, round(w * .029))
-            draw.text((left + 2, top - tag.size - 14), name, font=tag, fill=accent, stroke_width=2, stroke_fill="#111722")
+            draw.text((left + 2, top - tag.size - 14), speaker, font=tag, fill=accent, stroke_width=2, stroke_fill="#111722")
     if cut.get("rewind_label"):
         f_rw = get_font(font, round(w * .030))
         rw_txt = "⏪ " + cut["rewind_label"]
@@ -333,6 +440,28 @@ def text_layer(shot, cut, prof, font, accent, theme_id="noir_cinema"):
                                radius=14, fill=(14, 18, 28, 228), outline=accent, width=2)
         draw.text((left + 20, ry + 12), rb.get("brand", "if_line · 实时改写"), font=get_font(font, round(w * .024)), fill=accent)
         draw.text((left + 20, ry + f_rb.size + 20), rb["prompt"], font=f_rb, fill="white")
+    co = cut.get("choice_overlay")
+    if isinstance(co, dict) and co.get("options"):
+        f_co = get_font(font, round(w * .030))
+        sel = co.get("selected")
+        cy = round(h * .46)
+        for idx, opt in enumerate(co["options"]):
+            is_sel = sel == idx
+            fill_c = (48, 14, 20, 235) if is_sel else (12, 16, 26, 216)
+            out_c = (225, 75, 75, 255) if is_sel else (180, 180, 195, 120)
+            draw.rounded_rectangle((left, cy, right, cy + f_co.size + 32), radius=12, fill=fill_c, outline=out_c, width=2)
+            draw.text((left + 18, cy + 12), f"{opt['label']}. {opt['text']}", font=f_co, fill="white")
+            cy += f_co.size + 44
+    cc = cut.get("cta_card")
+    if isinstance(cc, dict) and cc.get("title"):
+        f_ct = get_font(font, round(w * .040))
+        f_cs = get_font(font, round(w * .026))
+        cy = round(h * .50)
+        draw.rounded_rectangle((left, cy, right, cy + f_ct.size * 3 + 70), radius=16, fill=(14, 18, 28, 232), outline=accent, width=2)
+        draw.text((left + 20, cy + 14), cc.get("brand", "if_line"), font=f_cs, fill=accent)
+        draw.text((left + 20, cy + f_cs.size + 24), cc["title"], font=f_ct, fill="white")
+        if cc.get("button"):
+            draw.text((left + 20, cy + f_cs.size + f_ct.size + 38), f"[{cc['button']}]", font=f_cs, fill=accent)
     return layer
 
 
@@ -414,8 +543,101 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
                     yield rendered.tobytes()
 
 
-def validate_double_be_sop(edit_segments, counts, fps) -> dict:
-    """Validate timing, 3s zero-logo hook, product reveal pacing, and 1-or-2 BE progression."""
+def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
+    """Validate full-video 5-act story -> wrong choice -> BE -> ending CTA popup flow."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    total_sec = sum(counts) / fps
+
+    offset_sec = 0.0
+    choice_start = None
+    be_start = None
+    cta_start = None
+    be_stamps = 0
+    be_segments = 0
+    total_cuts = 0
+    video_cuts = 0
+
+    for seg, count in zip(edit_segments, counts):
+        seg_dur = count / fps
+        stage = seg.get("stage")
+        if stage in {"be", "be1", "be2"}:
+            be_segments += 1
+            if be_start is None:
+                be_start = offset_sec
+        if stage == "choice" and choice_start is None:
+            choice_start = offset_sec
+        if stage == "cta" and cta_start is None:
+            cta_start = offset_sec
+
+        for cut, begin, _ in cut_frames(seg, count):
+            total_cuts += 1
+            if cut.get("video"):
+                video_cuts += 1
+            cut_t = offset_sec + begin / fps
+            if cut.get("stamp"):
+                be_stamps += 1
+                if be_start is None:
+                    be_start = cut_t
+            if cut.get("choice_overlay") and choice_start is None:
+                choice_start = cut_t
+            if (cut.get("cta_card") or cut.get("rewrite_box")) and cta_start is None:
+                cta_start = cut_t
+            if cut_t < 3.0:
+                head_cap = " ".join(
+                    str(v or "") for v in (cut.get("headline"), cut.get("subtitle"), seg.get("caption"))
+                )
+                if cut.get("rewrite_box") or cut.get("cta_card") or "if_line" in head_cap.lower():
+                    errors.append("前 3 秒铁律违规：前 3 秒不得露出产品名/Logo/弹窗。")
+            hl = cut.get("headline") or ""
+            if "\n" not in hl and len(hl) > 16 and not hl.isascii():
+                warnings.append(f"标题「{hl}」单行偏长（>16字），建议拆行控制在 14 字内。")
+        offset_sec += seg_dur
+
+    be_count = max(be_segments, be_stamps)
+    video_ratio = round(video_cuts / total_cuts, 2) if total_cuts else 0.0
+    if total_sec > 60.0:
+        errors.append(f"story_be_cta 时长超限：当前 {total_sec:.1f}s，上限 60s。")
+    elif total_sec < 30.0 or total_sec > 55.0:
+        warnings.append(f"story_be_cta 当前总时长 {total_sec:.1f}s；建议控制在 35–55s 以兼顾完整故事与完播。")
+
+    if be_count < 1 or be_start is None:
+        errors.append("story_be_cta 缺少坏结局段落（stage=be 或 cut.stamp）。")
+    elif be_start < 18.0:
+        warnings.append(f"坏结局开始于 {be_start:.1f}s（< 18s），建议前期先充分铺垫故事冲突再触发坏结局。")
+
+    if choice_start is not None and be_start is not None and choice_start >= be_start:
+        errors.append(f"互动选项（{choice_start:.1f}s）必须在坏结局（{be_start:.1f}s）之前出现，才能演出“选错通向坏结局”。")
+
+    if cta_start is None:
+        errors.append("story_be_cta 缺少结尾引导段（stage=cta 或 cut.cta_card / rewrite_box）。")
+    elif be_start is not None and cta_start <= be_start:
+        errors.append(f"结尾平台弹窗（{cta_start:.1f}s）必须在坏结局（{be_start:.1f}s）之后弹出，避免提前切走故事。")
+
+    if total_cuts and video_cuts < total_cuts:
+        warnings.append(f"当前有 {total_cuts - video_cuts}/{total_cuts} 镜仍为静图；全视频模型模式建议全部镜采用动态视频片段。")
+
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "metrics": {
+            "total_seconds": round(total_sec, 2),
+            "be_count": be_count,
+            "choice_start_seconds": round(choice_start, 2) if choice_start is not None else None,
+            "be_start_seconds": round(be_start, 2) if be_start is not None else None,
+            "cta_start_seconds": round(cta_start, 2) if cta_start is not None else None,
+            "rewrite_start_seconds": round(cta_start, 2) if cta_start is not None else None,
+            "video_cut_ratio": video_ratio,
+        },
+    }
+
+
+def validate_double_be_sop(edit_segments, counts, fps, *, sop_mode=None) -> dict:
+    """Validate timing, 3s zero-logo hook, product reveal pacing, and SOP progression."""
+    if sop_mode == "story_be_cta":
+        return _validate_story_be_cta(edit_segments, counts, fps)
+
     errors: list[str] = []
     warnings: list[str] = []
     total_sec = sum(counts) / fps
@@ -435,7 +657,7 @@ def validate_double_be_sop(edit_segments, counts, fps) -> dict:
                 be_stamps += 1
             if cut_t < 3.0:
                 head_cap = (cut.get("headline") or "") + " " + (seg.get("caption") or "")
-                if cut.get("rewrite_box") or "if_line" in head_cap.lower():
+                if cut.get("rewrite_box") or cut.get("cta_card") or "if_line" in head_cap.lower():
                     errors.append("前 3 秒铁律违规：前 3 秒不得露出产品名/Logo/输入框。")
             if stage == "rewrite" or cut.get("rewrite_box"):
                 if rewrite_start is None:
@@ -479,4 +701,5 @@ def validate_double_be_sop(edit_segments, counts, fps) -> dict:
 
 
 validate_be_rewrite_sop = validate_double_be_sop
+validate_story_video_sop = validate_double_be_sop
 

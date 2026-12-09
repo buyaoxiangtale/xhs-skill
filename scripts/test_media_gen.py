@@ -65,6 +65,7 @@ class MediaGenTests(unittest.TestCase):
             "prompt": {
                 "4": {"class_type": "CLIPTextEncode", "inputs": {"text": "old"}},
                 "6": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512}},
+                "7": {"class_type": "KSampler", "inputs": {"seed": 1}},
                 "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "old"}},
             }
         }
@@ -73,12 +74,14 @@ class MediaGenTests(unittest.TestCase):
                 "49": {"class_type": "EditPrompt", "inputs": {"prompt": "old"}},
                 "54": {"class_type": "LoadImage", "inputs": {"image": "old.png"}},
                 "55": {"class_type": "Resize", "inputs": {"width": 512, "height": 512}},
+                "7": {"class_type": "KSampler", "inputs": {"seed": 1}},
                 "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "old"}},
             }
         }
         self.video_wf = {
             "prompt": {
                 "5": {"class_type": "H3Video", "inputs": {"prompt": "old", "width": 480, "height": 864, "length": 56}},
+                "9": {"class_type": "RandomNoise", "inputs": {"noise_seed": 1}},
                 "14": {"class_type": "SaveVideo", "inputs": {"filename_prefix": "old"}},
             }
         }
@@ -187,12 +190,49 @@ class MediaGenTests(unittest.TestCase):
             out_vid = root / "cg.mp4"
             r3 = mg.run_video(
                 self.example, root / "m.json", [], prompt="anime rain", output=out_vid,
-                first_frame=ref, preset="final", transport=fake,
+                first_frame=ref, preset="final", seed=777, transport=fake,
             )
             self.assertEqual(r3["kind"], "i2v")
             self.assertEqual(r3["size"], [768, 1344])
             self.assertEqual(r3["length"], 124)
+            self.assertEqual(r3["seed"], 777)
             self.assertEqual(out_vid.read_bytes(), b"MP4_OUT")
+            self.assertEqual(fake.submitted[-1][1]["prompt"]["9"]["inputs"]["noise_seed"], 777)
+
+    def test_seed_injection_validation_and_sync_workflows(self):
+        with self.assertRaises(mg.MediaGenError):
+            mg.patch_t2i_workflow(
+                self.t2i_wf, prompt="hi", width=864, height=1536, prefix="bg/a",
+                spec=self.example["image"]["t2i"], seed=-1,
+            )
+        p_t2i = mg.patch_t2i_workflow(
+            self.t2i_wf, prompt="hi", width=864, height=1536, prefix="bg/a",
+            spec=self.example["image"]["t2i"], seed=42,
+        )["prompt"]
+        self.assertEqual(p_t2i["7"]["inputs"]["seed"], 42)
+
+        p_edit = mg.patch_edit_workflow(
+            self.edit_wf, prompt="In <ref_image_0>, smile", ref_name="r.png",
+            width=1024, height=1024, prefix="diff/a",
+            spec=self.example["image"]["edit"], seed=99,
+        )["prompt"]
+        self.assertEqual(p_edit["7"]["inputs"]["seed"], 99)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = _FakeTransport(
+                workflows={
+                    "workflows/flux3_klein_t2i.json": self.t2i_wf,
+                    "workflows/flux3_klein_edit_expression.json": self.edit_wf,
+                    "workflows/h3_t2v.json": self.video_wf,
+                },
+                outputs={},
+            )
+            res = mg.run_sync_workflows(self.example, root / "media.local.json", [], dest_dir=root, transport=fake)
+            self.assertEqual(res["status"], "ok")
+            self.assertEqual(len(res["synced"]), 3)
+            self.assertTrue((root / "workflows" / "h3_t2v.json").is_file())
+            self.assertTrue((root / "workflows" / "flux3_klein_t2i.json").is_file())
 
 
 if __name__ == "__main__":

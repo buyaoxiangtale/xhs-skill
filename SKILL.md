@@ -15,7 +15,7 @@ description: 为视觉小说制作小红书、小黑盒图文推荐。从原作�
 
 ## 选画面与写上屏字
 
-制作推荐帖时必读[图文编排与数字取舍](references/carousel.md)与[电影感视觉编排、路人盲审与多模态自检规范](references/aesthetic-craft.md)；如要制作**「坏结局 → 引导去平台做更好选择/实时改写」**冷启动爆款图文/短视频（支持 1 个或 2 个坏结局），请按[坏结局改写 SOP](references/double-be-sop.md)执行（`sop_mode: "be_rewrite"`，兼容 `"double_be_rewrite"`，支持 `bad_end` 印章卡与 `rewrite_demo` 实时改写卡）。把理解稿里的动作、信息差或表情落到具体画面。**默认以审美和路人 3 秒看懂为最高优先级，不计成本做到杂志/电影级成图**：
+制作推荐帖时必读[图文编排与数字取舍](references/carousel.md)与[电影感视觉编排、路人盲审与多模态自检规范](references/aesthetic-craft.md)；如要制作**「坏结局 → 引导去平台做更好选择/实时改写」**冷启动爆款图文/短视频（支持 1 个或 2 个坏结局），请按[坏结局改写 SOP](references/double-be-sop.md)执行（`sop_mode: "be_rewrite"`，兼容 `"double_be_rewrite"`，支持 `bad_end` 印章卡与 `rewrite_demo` 实时改写卡）；如要制作**全视频模型驱动（首帧锁脸 + H3 原生有声台词）的「完整故事 → 关键转折故意选错 → 坏结局 → 结尾弹窗引导 `if_line`」**跨题材通用短片，请按[全视频故事互动 SOP](references/story-video-sop.md)执行（`sop_mode: "story_be_cta"`）。把理解稿里的动作、信息差或表情落到具体画面。**默认以审美和路人 3 秒看懂为最高优先级，不计成本做到杂志/电影级成图**：
 
 - **选定审美主题（`theme`）与视觉节奏**：在 `post.json` 指定 `theme`（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）启用 HTML/CSS + Playwright 高质感渲染引擎。整组图文按“P1 电影海报封面 → P2 杂志档案卡 → P3~P5 电影字幕风 / 斜切分屏 / 拍立得或宽银幕剧照 → P6 互动分支选项卡”安排视觉节奏，禁止连续 4 页以上同模板。
 - **封面（`poster_cover`）**挑一个本期确实讲到的悬念或瞬间。**封面禁止放置传统游戏对话框**，用大字标题、10–18 字情绪副标题与冲击力特写抓住点击。先用手机缩略尺寸看焦点和完整标题。

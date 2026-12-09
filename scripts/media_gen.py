@@ -170,6 +170,24 @@ def validate_multiple_of_32(value: int, label: str) -> int:
     return value
 
 
+def validate_seed(value: int | None) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise MediaGenError(f"seed 必须是非负整数（当前：{value}）")
+    return value
+
+
+def _apply_seed(wf: dict[str, Any], spec: dict[str, Any], seed: int | None, default_node: str, default_field: str) -> None:
+    if validate_seed(seed) is None:
+        return
+    seed_node = str(spec.get("seed_node", default_node))
+    seed_field = str(spec.get("seed_field", default_field))
+    if seed_node not in wf or not isinstance(wf[seed_node].get("inputs"), dict):
+        raise MediaGenError(f"workflow 缺少种子节点 {seed_node}")
+    wf[seed_node]["inputs"][seed_field] = seed
+
+
 def unwrap_prompt_graph(raw_wf: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_wf, dict):
         raise MediaGenError("ComfyUI workflow JSON 必须是对象")
@@ -187,6 +205,7 @@ def patch_t2i_workflow(
     height: int,
     prefix: str,
     spec: dict[str, Any],
+    seed: int | None = None,
 ) -> dict[str, Any]:
     validate_multiple_of_32(width, "width")
     validate_multiple_of_32(height, "height")
@@ -201,6 +220,7 @@ def patch_t2i_workflow(
     wf[p_node]["inputs"][p_field] = prompt
     wf[s_node]["inputs"].update(width=width, height=height)
     wf[out_node]["inputs"]["filename_prefix"] = prefix
+    _apply_seed(wf, spec, seed, "7", "seed")
     return {"prompt": wf}
 
 
@@ -213,6 +233,7 @@ def patch_edit_workflow(
     height: int,
     prefix: str,
     spec: dict[str, Any],
+    seed: int | None = None,
 ) -> dict[str, Any]:
     validate_multiple_of_32(width, "width")
     validate_multiple_of_32(height, "height")
@@ -230,6 +251,7 @@ def patch_edit_workflow(
     wf[r_node]["inputs"][r_field] = ref_name
     wf[s_node]["inputs"].update(width=width, height=height)
     wf[out_node]["inputs"]["filename_prefix"] = prefix
+    _apply_seed(wf, spec, seed, "7", "seed")
     return {"prompt": wf}
 
 
@@ -243,6 +265,7 @@ def patch_video_workflow(
     prefix: str,
     spec: dict[str, Any],
     first_frame_name: str | None = None,
+    seed: int | None = None,
 ) -> dict[str, Any]:
     validate_multiple_of_32(width, "width")
     validate_multiple_of_32(height, "height")
@@ -263,6 +286,7 @@ def patch_video_workflow(
         wf[ff_node] = {"class_type": "LoadImage", "inputs": {"image": first_frame_name}}
         wf[p_node]["inputs"][ff_field] = [ff_node, 0]
     wf[out_node]["inputs"]["filename_prefix"] = prefix
+    _apply_seed(wf, spec, seed, "9", "noise_seed")
     return {"prompt": wf}
 
 
@@ -449,6 +473,25 @@ class SshComfyTransport:
         out = self._run_ssh(f"cat -- {shlex.quote(r_path)}", timeout=20)
         return json.loads(out.decode("utf-8-sig"))
 
+    def load_workflows_batch(self, rel_paths: list[str]) -> dict[str, dict[str, Any]]:
+        """Fetch multiple workflow JSONs in one SSH round-trip to avoid handshake throttling."""
+        resolved = {
+            rp: (rp if rp.startswith("/") else f"{self.remote_app_dir.rstrip('/')}/{rp}")
+            for rp in rel_paths
+        }
+        py_script = (
+            "import json, sys; from pathlib import Path; "
+            "items = json.loads(sys.stdin.read()); "
+            "print(json.dumps({k: Path(v).read_text(encoding='utf-8-sig') for k, v in items.items()}))"
+        )
+        out = self._run_ssh(
+            f"python3 -c {shlex.quote(py_script)}",
+            stdin_bytes=json.dumps(resolved).encode("utf-8"),
+            timeout=30,
+        )
+        raw_map = json.loads(out.decode("utf-8"))
+        return {k: json.loads(v) for k, v in raw_map.items()}
+
     def upload_image(self, service: str, local_path: Path) -> str:
         port = self.service_ports[service]
         ext = local_path.suffix or ".png"
@@ -557,22 +600,27 @@ def run_t2i(
     width: int | None = None,
     height: int | None = None,
     prefix: str | None = None,
+    seed: int | None = None,
     overwrite: bool = False,
     timeout: int = 180,
     transport=None,
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
+    validate_seed(seed)
     spec = (cfg.get("image") or {}).get("t2i") or {}
     w = int(width or spec.get("default_width", 864))
     h = int(height or spec.get("default_height", 1536))
     pfx = prefix or spec.get("default_prefix", "bg/gen")
     tr = transport or build_transport(cfg, cfg_path, secrets)
     wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/flux3_klein_t2i.json")))
-    payload = patch_t2i_workflow(wf_raw, prompt=prompt, width=w, height=h, prefix=pfx, spec=spec)
+    payload = patch_t2i_workflow(wf_raw, prompt=prompt, width=w, height=h, prefix=pfx, spec=spec, seed=seed)
     pid = tr.submit_prompt("image", payload)
     fname, sub, ftype = _poll_until_ready(tr, "image", pid, media_kind="image", timeout=timeout, interval=2.0)
     tr.download_output("image", fname, sub, ftype, dest)
-    return {"kind": "t2i", "output": str(dest), "size": [w, h], "prompt_id": pid}
+    res: dict[str, Any] = {"kind": "t2i", "output": str(dest), "size": [w, h], "prompt_id": pid}
+    if seed is not None:
+        res["seed"] = seed
+    return res
 
 
 def run_edit(
@@ -586,11 +634,13 @@ def run_edit(
     width: int | None = None,
     height: int | None = None,
     prefix: str | None = None,
+    seed: int | None = None,
     overwrite: bool = False,
     timeout: int = 240,
     transport=None,
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
+    validate_seed(seed)
     ref = ref_image.resolve()
     if not ref.is_file():
         raise MediaGenError(f"参考图不存在：{ref}")
@@ -601,11 +651,14 @@ def run_edit(
     tr = transport or build_transport(cfg, cfg_path, secrets)
     ref_name = tr.upload_image("image", ref)
     wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/flux3_klein_edit_expression.json")))
-    payload = patch_edit_workflow(wf_raw, prompt=prompt, ref_name=ref_name, width=w, height=h, prefix=pfx, spec=spec)
+    payload = patch_edit_workflow(wf_raw, prompt=prompt, ref_name=ref_name, width=w, height=h, prefix=pfx, spec=spec, seed=seed)
     pid = tr.submit_prompt("image", payload)
     fname, sub, ftype = _poll_until_ready(tr, "image", pid, media_kind="image", timeout=timeout, interval=3.0)
     tr.download_output("image", fname, sub, ftype, dest)
-    return {"kind": "edit", "output": str(dest), "size": [w, h], "prompt_id": pid}
+    res: dict[str, Any] = {"kind": "edit", "output": str(dest), "size": [w, h], "prompt_id": pid}
+    if seed is not None:
+        res["seed"] = seed
+    return res
 
 
 def run_video(
@@ -621,11 +674,13 @@ def run_video(
     height: int | None = None,
     length: int | None = None,
     prefix: str | None = None,
+    seed: int | None = None,
     overwrite: bool = False,
     timeout: int = 600,
     transport=None,
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
+    validate_seed(seed)
     spec = (cfg.get("video") or {}).get("t2v") or {}
     presets = spec.get("presets") or {}
     p_vals = presets.get(preset) or {}
@@ -642,12 +697,59 @@ def run_video(
         ff_name = tr.upload_image("video", ff)
     wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/h3_t2v.json")))
     payload = patch_video_workflow(
-        wf_raw, prompt=prompt, width=w, height=h, length=frames, prefix=pfx, spec=spec, first_frame_name=ff_name,
+        wf_raw, prompt=prompt, width=w, height=h, length=frames, prefix=pfx, spec=spec,
+        first_frame_name=ff_name, seed=seed,
     )
     pid = tr.submit_prompt("video", payload)
     fname, sub, ftype = _poll_until_ready(tr, "video", pid, media_kind="video", timeout=timeout, interval=5.0)
     tr.download_output("video", fname, sub, ftype, dest)
-    return {"kind": "i2v" if ff_name else "t2v", "output": str(dest), "size": [w, h], "length": frames, "prompt_id": pid}
+    res: dict[str, Any] = {"kind": "i2v" if ff_name else "t2v", "output": str(dest), "size": [w, h], "length": frames, "prompt_id": pid}
+    if seed is not None:
+        res["seed"] = seed
+    return res
+
+
+def run_sync_workflows(
+    cfg: dict[str, Any],
+    cfg_path: Path,
+    secrets: list[str],
+    *,
+    dest_dir: Path | None = None,
+    transport=None,
+) -> dict[str, Any]:
+    """Sync configured remote workflow JSON files into a local directory outside the repo."""
+    target_root = (dest_dir or cfg_path.parent).expanduser().resolve()
+    candidates = [
+        str(((cfg.get("image") or {}).get("t2i") or {}).get("workflow") or "workflows/flux3_klein_t2i.json"),
+        str(((cfg.get("image") or {}).get("edit") or {}).get("workflow") or "workflows/flux3_klein_edit_expression.json"),
+        str(((cfg.get("video") or {}).get("t2v") or {}).get("workflow") or "workflows/h3_t2v.json"),
+    ]
+    rel_paths = list(dict.fromkeys(p for p in candidates if p))
+    if transport is None:
+        # Always pull remote workflows via SSH regardless of active transport.
+        ssh_cfg = cfg.get("ssh") or {}
+        if not str(ssh_cfg.get("target") or "").strip():
+            raise MediaGenError("sync-workflows 需要配置 ssh.target 与 ssh.remote_app_dir")
+        tr = SshComfyTransport(cfg, secrets)
+    else:
+        tr = transport
+    if hasattr(tr, "load_workflows_batch"):
+        loaded = tr.load_workflows_batch(rel_paths)
+    else:
+        loaded = {rp: tr.load_workflow(rp) for rp in rel_paths}
+    synced: list[str] = []
+    for rp in rel_paths:
+        rel_clean = Path(rp).name if Path(rp).is_absolute() else rp
+        out_path = (target_root / rel_clean).resolve()
+        if not out_path.is_relative_to(target_root):
+            raise MediaGenError(f"非法 workflow 路径：{rp}")
+        _atomic_write_bytes(out_path, (json.dumps(loaded[rp], ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        synced.append(Path(rel_clean).as_posix())
+    return {
+        "status": "ok",
+        "target_dir": str(target_root),
+        "synced": synced,
+    }
 
 
 def _read_prompt_arg(prompt: str | None, prompt_file: Path | None) -> str:
@@ -670,6 +772,9 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("doctor", help="检查私有配置与生图/视频服务健康状态（输出已脱敏）")
 
+    p_sync = sub.add_parser("sync-workflows", help="单次 SSH 批量同步远端工作流 JSON 到本机外置配置目录")
+    p_sync.add_argument("--dest", type=Path, help="本地缓存根目录；默认写入私有配置同级目录")
+
     p_t2i = sub.add_parser("t2i", help="文生图（8188 端口）")
     p_t2i.add_argument("--prompt")
     p_t2i.add_argument("--prompt-file", type=Path)
@@ -677,6 +782,7 @@ def main(argv: list[str] | None = None) -> int:
     p_t2i.add_argument("--width", type=int)
     p_t2i.add_argument("--height", type=int)
     p_t2i.add_argument("--prefix")
+    p_t2i.add_argument("--seed", type=int)
     p_t2i.add_argument("--overwrite", action="store_true")
     p_t2i.add_argument("--timeout", type=int, default=180)
 
@@ -688,6 +794,7 @@ def main(argv: list[str] | None = None) -> int:
     p_edit.add_argument("--width", type=int)
     p_edit.add_argument("--height", type=int)
     p_edit.add_argument("--prefix")
+    p_edit.add_argument("--seed", type=int)
     p_edit.add_argument("--overwrite", action="store_true")
     p_edit.add_argument("--timeout", type=int, default=240)
 
@@ -701,6 +808,7 @@ def main(argv: list[str] | None = None) -> int:
     p_vid.add_argument("--height", type=int)
     p_vid.add_argument("--length", type=int)
     p_vid.add_argument("--prefix")
+    p_vid.add_argument("--seed", type=int)
     p_vid.add_argument("--overwrite", action="store_true")
     p_vid.add_argument("--timeout", type=int, default=600)
 
@@ -720,6 +828,10 @@ def main(argv: list[str] | None = None) -> int:
             res = run_doctor(cfg, cfg_path, secrets)
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0 if (res["services"]["image"].get("ok") or res["services"]["video"].get("ok")) else 1
+        if args.command == "sync-workflows":
+            res = run_sync_workflows(cfg, cfg_path, secrets, dest_dir=args.dest)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
 
         prompt_text = _read_prompt_arg(args.prompt, args.prompt_file)
         if args.command == "t2i":
@@ -727,21 +839,21 @@ def main(argv: list[str] | None = None) -> int:
                 cfg, cfg_path, secrets,
                 prompt=prompt_text, output=args.output,
                 width=args.width, height=args.height, prefix=args.prefix,
-                overwrite=args.overwrite, timeout=args.timeout,
+                seed=args.seed, overwrite=args.overwrite, timeout=args.timeout,
             )
         elif args.command == "edit":
             res = run_edit(
                 cfg, cfg_path, secrets,
                 ref_image=args.ref, prompt=prompt_text, output=args.output,
                 width=args.width, height=args.height, prefix=args.prefix,
-                overwrite=args.overwrite, timeout=args.timeout,
+                seed=args.seed, overwrite=args.overwrite, timeout=args.timeout,
             )
         else:
             res = run_video(
                 cfg, cfg_path, secrets,
                 prompt=prompt_text, output=args.output, first_frame=args.first_frame,
                 preset=args.preset, width=args.width, height=args.height, length=args.length,
-                prefix=args.prefix, overwrite=args.overwrite, timeout=args.timeout,
+                prefix=args.prefix, seed=args.seed, overwrite=args.overwrite, timeout=args.timeout,
             )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0

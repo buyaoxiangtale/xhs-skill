@@ -153,10 +153,13 @@ def render_video_text_layer(
     rewind_label = cut.get("rewind_label") or ""
     stamp = cut.get("stamp")
     rewrite_box = cut.get("rewrite_box")
-    caption = shot.get("caption") or ""
-    speaker = shot.get("speaker") or ""
-    role = (shot.get("source") or {}).get("role")
+    choice_overlay = cut.get("choice_overlay")
+    cta_card = cut.get("cta_card")
     is_dialogue = cut.get("caption") == "dialogue"
+    caption = "" if cut.get("caption") == "none" else (cut.get("subtitle") or shot.get("caption") or "")
+    speaker = cut.get("speaker") or shot.get("speaker") or ""
+    role = (shot.get("source") or {}).get("role")
+    has_speaker_tag = (role == "quote" or bool(cut.get("speaker"))) and speaker and speaker != "旁白"
 
     top_scrim = (
         '<div class="top-scrim"></div>'
@@ -165,7 +168,7 @@ def render_video_text_layer(
     )
     bottom_scrim = (
         '<div class="bottom-scrim"></div>'
-        if (caption and not is_dialogue) or rewrite_box
+        if (caption and not is_dialogue) or rewrite_box or choice_overlay or cta_card
         else ""
     )
 
@@ -210,6 +213,55 @@ def render_video_text_layer(
             f'<span class="rewrite-cursor"></span></div></div>'
         )
 
+    choice_html = ""
+    if isinstance(choice_overlay, dict) and choice_overlay.get("options"):
+        sel_idx = choice_overlay.get("selected")
+        co_prompt = choice_overlay.get("prompt") or ""
+        co_badge = choice_overlay.get("badge") or "已选择"
+        prompt_html = f'<div class="choice-ov-prompt">{_esc(co_prompt)}</div>' if co_prompt else ""
+        rows: list[str] = []
+        letters = "ABCD"
+        for idx, opt in enumerate(choice_overlay["options"]):
+            is_sel = sel_idx == idx
+            is_dim = sel_idx is not None and not is_sel
+            cls = "choice-ov-item selected" if is_sel else ("choice-ov-item dimmed" if is_dim else "choice-ov-item")
+            badge_html = f'<span class="choice-ov-badge">{_esc(co_badge)}</span>' if is_sel else ""
+            if isinstance(opt, dict):
+                opt_label = opt.get("label") or letters[idx % len(letters)]
+                opt_text = opt.get("text", "")
+            else:
+                opt_label = letters[idx % len(letters)]
+                opt_text = str(opt)
+            rows.append(
+                f'<div class="{cls}">'
+                f'<span class="choice-ov-key">{_esc(opt_label)}</span>'
+                f'<span class="choice-ov-txt">{_esc(opt_text)}</span>'
+                f'{badge_html}</div>'
+            )
+        choice_html = f'<div class="choice-ov-wrap">{prompt_html}<div class="choice-ov-list">{"".join(rows)}</div></div>'
+
+    cta_html = ""
+    if isinstance(cta_card, dict) and cta_card.get("title"):
+        c_brand = cta_card.get("brand") or "if_line · AI 互动视觉小说"
+        c_title = cta_card["title"]
+        c_sub = cta_card.get("subtitle") or ""
+        c_prompt = cta_card.get("prompt") or ""
+        c_btn = cta_card.get("button") or "去 if_line 改写剧情"
+        c_sub_html = f'<div class="cta-sub">{_esc(c_sub)}</div>' if c_sub else ""
+        c_prompt_html = (
+            f'<div class="cta-input"><span>{_esc(c_prompt)}</span><span class="rewrite-cursor"></span></div>'
+            if c_prompt
+            else ""
+        )
+        cta_html = (
+            f'<div class="cta-card">'
+            f'<div class="cta-brand"><span class="rewrite-dot"></span><span>{_esc(c_brand)}</span></div>'
+            f'<div class="cta-title">{_esc(c_title)}</div>'
+            f'{c_sub_html}{c_prompt_html}'
+            f'<div class="cta-btn">{_esc(c_btn)}</div>'
+            f'</div>'
+        )
+
     bottom_html = ""
     if caption:
         if is_dialogue:
@@ -221,7 +273,7 @@ def render_video_text_layer(
             sp_row = (
                 f'<div class="sub-speaker"><span class="sub-dot"></span><span>{_esc(speaker)}</span>'
                 f'<span class="sub-rule"></span></div>'
-                if role == "quote" and speaker and speaker != "旁白"
+                if has_speaker_tag
                 else ""
             )
             bottom_html = (
@@ -309,7 +361,7 @@ def render_video_text_layer(
       color: #ffd6d6; font-size: {round(w * 0.028)}px; font-weight: 700; letter-spacing: 0.08em;
     }}
     .stamp-anchor {{
-      position: absolute; bottom: {box_bottom + ((max(1, (len(caption) + 12) // 13) * round(w * 0.068) + (68 if (role == "quote" and speaker and speaker != "旁白") else 16) + 56) if caption else 32)}px;
+      position: absolute; bottom: {box_bottom + ((max(1, (len(caption) + 12) // 13) * round(w * 0.068) + (68 if has_speaker_tag else 16) + 56) if caption else 32)}px;
       left: {left}px; right: {w - right}px;
       display: flex; justify-content: flex-start; pointer-events: none;
     }}
@@ -328,7 +380,7 @@ def render_video_text_layer(
       font-size: {round(w * 0.046)}px; font-weight: 700; line-height: 1.24; color: #fff3f0;
     }}
     .rewrite-card {{
-      position: absolute; bottom: {box_bottom + ((max(1, (len(caption) + 12) // 13) * round(w * 0.068) + (68 if (role == "quote" and speaker and speaker != "旁白") else 16) + 56) if caption else 24)}px;
+      position: absolute; bottom: {box_bottom + ((max(1, (len(caption) + 12) // 13) * round(w * 0.068) + (68 if has_speaker_tag else 16) + 56) if caption else 24)}px;
       left: {left}px; right: {w - right}px;
       padding: 22px 26px 24px; border-radius: 16px;
       background: rgba(14, 18, 28, 0.84);
@@ -350,7 +402,7 @@ def render_video_text_layer(
     }}
     .rewrite-dot {{
       width: 9px; height: 9px; border-radius: 50%; background: #5eead4;
-      box-shadow: 0 0 10px #5eead4;
+      box-shadow: 0 0 10px #5eead4; flex: 0 0 9px;
     }}
     .rewrite-input {{
       padding: 16px 18px; border-radius: 10px;
@@ -361,9 +413,92 @@ def render_video_text_layer(
     .rewrite-cursor {{
       width: 4px; height: 32px; border-radius: 2px; background: {accent_color}; flex: 0 0 4px;
     }}
+    .choice-ov-wrap {{
+      position: absolute; bottom: {box_bottom + (140 if caption else 22)}px;
+      left: {left}px; right: {w - right}px;
+      display: flex; flex-direction: column; gap: 14px;
+    }}
+    .choice-ov-prompt {{
+      align-self: flex-start;
+      padding: 8px 18px; border-radius: 999px;
+      background: rgba(12, 15, 22, 0.78);
+      border: 1px solid rgba(255,255,255,0.18);
+      font-size: {round(w * 0.026)}px; font-weight: 600; letter-spacing: 0.08em; color: {accent_color};
+    }}
+    .choice-ov-list {{
+      display: flex; flex-direction: column; gap: 14px;
+    }}
+    .choice-ov-item {{
+      display: flex; align-items: center; gap: 16px;
+      padding: 18px 22px; border-radius: 14px;
+      background: rgba(14, 18, 28, 0.80);
+      border: 1px solid rgba(255,255,255,0.22);
+      box-shadow: 0 14px 36px rgba(0,0,0,0.48);
+    }}
+    .choice-ov-item.selected {{
+      background: rgba(42, 12, 18, 0.90);
+      border: 2px solid #e14b4b;
+      box-shadow: 0 16px 42px rgba(225, 75, 75, 0.32);
+    }}
+    .choice-ov-item.dimmed {{
+      opacity: 0.48;
+    }}
+    .choice-ov-key {{
+      flex: 0 0 42px; height: 42px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(255,255,255,0.12); color: {accent_color};
+      border: 1px solid rgba(255,255,255,0.24);
+      font-size: {round(w * 0.025)}px; font-weight: 700;
+    }}
+    .choice-ov-item.selected .choice-ov-key {{
+      background: #e14b4b; color: #fff6f4; border-color: #ff9c9c;
+    }}
+    .choice-ov-txt {{
+      flex: 1; font-size: {round(w * 0.032)}px; line-height: 1.42; font-weight: 500; color: #faf7f2;
+    }}
+    .choice-ov-badge {{
+      flex: 0 0 auto; padding: 5px 12px; border-radius: 999px;
+      background: rgba(225, 75, 75, 0.24); border: 1px solid rgba(255, 168, 168, 0.45);
+      color: #ffd0d0; font-size: {round(w * 0.021)}px; font-weight: 700; letter-spacing: 0.06em;
+    }}
+    .cta-card {{
+      position: absolute; bottom: {box_bottom + (140 if caption else 24)}px;
+      left: {left}px; right: {w - right}px;
+      padding: 26px 28px 28px; border-radius: 18px;
+      background: rgba(12, 16, 26, 0.88);
+      border: 1px solid rgba(255,255,255,0.24);
+      box-shadow: 0 24px 56px rgba(0,0,0,0.62), inset 0 1px 0 rgba(255,255,255,0.12);
+      display: flex; flex-direction: column; gap: 16px;
+    }}
+    .cta-brand {{
+      display: inline-flex; align-items: center; gap: 10px; align-self: flex-start;
+      padding: 6px 16px; border-radius: 999px;
+      background: rgba(212, 184, 140, 0.18); border: 1px solid rgba(212, 184, 140, 0.36);
+      color: {accent_color}; font-size: {round(w * 0.023)}px; font-weight: 700; letter-spacing: 0.06em;
+    }}
+    .cta-title {{
+      font-family: 'PVSerif', 'PVSans', serif;
+      font-size: {round(w * 0.048)}px; line-height: 1.28; font-weight: 700; color: #faf7f0;
+      letter-spacing: 0.04em;
+    }}
+    .cta-sub {{
+      font-size: {round(w * 0.030)}px; line-height: 1.48; color: rgba(244, 239, 230, 0.86);
+    }}
+    .cta-input {{
+      padding: 14px 18px; border-radius: 10px;
+      background: rgba(7, 9, 14, 0.78); border: 1px solid {accent_color};
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: {round(w * 0.029)}px; line-height: 1.44; color: #ffffff;
+    }}
+    .cta-btn {{
+      padding: 15px 22px; border-radius: 12px; text-align: center;
+      background: {accent_color}; color: #14161c;
+      font-size: {round(w * 0.031)}px; font-weight: 700; letter-spacing: 0.06em;
+      box-shadow: 0 10px 26px rgba(0,0,0,0.36);
+    }}
     """
     return _BROWSER.render(
-        _doc(w, h, css, top_scrim + bottom_scrim + top_html + stamp_html + rewrite_html + bottom_html),
+        _doc(w, h, css, top_scrim + bottom_scrim + top_html + stamp_html + rewrite_html + choice_html + cta_html + bottom_html),
         w, h,
     )
 

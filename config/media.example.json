@@ -21,7 +21,9 @@
       "save_node": "9",
       "default_width": 864,
       "default_height": 1536,
-      "default_prefix": "bg/gen"
+      "default_prefix": "bg/gen",
+      "seed_node": "7",
+      "seed_field": "seed"
     },
     "edit": {
       "workflow": "workflows/flux3_klein_edit_expression.json",
@@ -33,7 +35,9 @@
       "save_node": "9",
       "default_width": 1024,
       "default_height": 1024,
-      "default_prefix": "diff/edit"
+      "default_prefix": "diff/edit",
+      "seed_node": "7",
+      "seed_field": "seed"
     }
   },
   "video": {
@@ -46,6 +50,8 @@
       "first_frame_node": "15",
       "first_frame_field": "first_frame",
       "default_prefix": "cg/gen",
+      "seed_node": "9",
+      "seed_field": "noise_seed",
       "presets": {
         "draft": {"width": 480, "height": 864, "length": 56},
         "final": {"width": 768, "height": 1344, "length": 124}
