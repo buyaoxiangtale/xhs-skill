@@ -21,6 +21,9 @@ class StoryboardError(ValueError):
     """Invalid single-source storyboard."""
 
 
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+
+
 def _need_str(row: dict, key: str, where: str) -> str:
     value = row.get(key)
     if not isinstance(value, str) or not value.strip():
@@ -28,7 +31,41 @@ def _need_str(row: dict, key: str, where: str) -> str:
     return value.strip()
 
 
-def compile_storyboard(data: dict, *, source: Path) -> tuple[dict, dict]:
+def _safe_relative(raw: str, where: str, suffixes: set[str] | None = None) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        raise StoryboardError(f"{where} 不能为空")
+    text = raw.strip().replace("\\", "/")
+    if text.startswith(("/", "~")) or (len(text) >= 2 and text[1] == ":"):
+        raise StoryboardError(f"{where} 必须是工作目录内的相对路径")
+    path = Path(text)
+    if path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
+        raise StoryboardError(f"{where} 必须是工作目录内的相对路径")
+    if suffixes is not None and path.suffix.lower() not in suffixes:
+        raise StoryboardError(f"{where} 必须是图片文件（png、jpg、jpeg、webp）")
+    return path.as_posix()
+
+
+def _tail_rel(video_rel: str) -> str:
+    path = Path(video_rel)
+    return path.with_name(path.stem + "_tail.png").as_posix()
+
+
+def _optional_seed(shot: dict, key: str, where: str) -> int | None:
+    if key not in shot or shot[key] in (None, ""):
+        return None
+    value = shot[key]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise StoryboardError(f"{where}.{key} 必须是非负整数")
+    return value
+
+
+def compile_storyboard(
+    data: dict,
+    *,
+    source: Path,
+    check_refs: bool = False,
+    hint_missing_refs: bool = False,
+) -> tuple[dict, dict]:
     if not isinstance(data, dict):
         raise StoryboardError("storyboard.json 根必须是对象")
     style_id = _need_str(data, "style_id", "顶层")
@@ -47,6 +84,8 @@ def compile_storyboard(data: dict, *, source: Path) -> tuple[dict, dict]:
     durations: list[float] = []
     segments = []
     jobs = []
+    known_videos: dict[str, str] = {}
+    missing_refs: list[str] = []
     for index, shot in enumerate(shots, 1):
         where = f"镜头 {index}"
         if not isinstance(shot, dict):
@@ -81,7 +120,38 @@ def compile_storyboard(data: dict, *, source: Path) -> tuple[dict, dict]:
                 raise StoryboardError(f"{where} 的 prompt_video 必须包含字幕原文，或使用 {{dialogue}} 占位")
         if shot.get("lip_sync") is True and subtitle.strip():
             lip_sync += 1
-        video = _need_str(shot, "video", where)
+        video = _safe_relative(_need_str(shot, "video", where), f"{where}.video")
+        last_from = str(shot.get("last_frame_from") or "").strip()
+        tail_rel = ""
+        if last_from:
+            if last_from not in known_videos:
+                raise StoryboardError(f"{where} 的 last_frame_from 必须指向前面已经出现的镜头")
+            tail_rel = _tail_rel(known_videos[last_from])
+        known_videos[shot_id] = video
+        raw_refs = shot.get("refs") or []
+        if not isinstance(raw_refs, list):
+            raise StoryboardError(f"{where}.refs 必须是数组")
+        refs = [_safe_relative(item, f"{where}.refs", _IMAGE_SUFFIXES) for item in raw_refs]
+        exempt = {tail_rel} if tail_rel else set()
+        for rel in refs:
+            if rel in exempt:
+                continue
+            if not (source.parent / rel).is_file():
+                missing_refs.append(f"{shot_id} {rel}")
+        end_raw = shot.get("end_frame") or shot.get("prompt_end_frame") or ""
+        if shot.get("end_frame") not in (None, "") and shot.get("prompt_end_frame") not in (None, ""):
+            if str(shot.get("end_frame")).strip() != str(shot.get("prompt_end_frame")).strip():
+                raise StoryboardError(f"{where} 的 end_frame 与 prompt_end_frame 不一致")
+        end_frame = _safe_relative(str(end_raw), f"{where}.end_frame", _IMAGE_SUFFIXES) if str(end_raw or "").strip() else ""
+        complexity = shot.get("complexity", "")
+        if complexity not in (None, ""):
+            if not isinstance(complexity, str) or not complexity.strip():
+                raise StoryboardError(f"{where}.complexity 必须是字符串")
+            complexity = complexity.strip()
+        else:
+            complexity = ""
+        frame_seed = _optional_seed(shot, "frame_seed", where)
+        video_seed = _optional_seed(shot, "video_seed", where)
         segment = {
             "stage": stage,
             "purpose": purpose,
@@ -119,22 +189,37 @@ def compile_storyboard(data: dict, *, source: Path) -> tuple[dict, dict]:
                 raise StoryboardError(f"{where} 引用了未定义道具 {prop_id}")
             prop_notes.append(f"{prop_id}: {prop['appearance']}")
         prop_line = (" Keep these props exactly: " + "; ".join(prop_notes) + ".") if prop_notes else ""
-        jobs.append({
+        job = {
             "shot_id": shot_id,
             "style_id": style_id,
             "dialogue": subtitle.strip(),
             "dialogue_sha256": mg.dialogue_sha256(subtitle) if subtitle.strip() else "",
             "video": video,
-            "refs": list(shot.get("refs") or []),
+            "refs": refs,
             "frame_prompt": (shot.get("prompt_frame") or "") + prop_line,
             "video_prompt": video_prompt + prop_line,
-            "last_frame_from": shot.get("last_frame_from") or "",
-        })
+            "last_frame_from": last_from,
+        }
+        if complexity:
+            job["complexity"] = complexity
+        if frame_seed is not None:
+            job["frame_seed"] = frame_seed
+        if video_seed is not None:
+            job["video_seed"] = video_seed
+        if end_frame:
+            job["end_frame"] = end_frame
+        jobs.append(job)
 
     if lip_sync > 2:
         raise StoryboardError(f"正脸开口镜最多 2 个，当前 {lip_sync} 个")
     if len(durations) >= 6 and len({round(item, 3) for item in durations}) == 1:
         raise StoryboardError("全片镜长完全相同，禁止 8×5 秒机械均分")
+    if missing_refs:
+        detail = "、".join(missing_refs)
+        if check_refs:
+            raise StoryboardError(f"参考图不存在：{detail}")
+        if hint_missing_refs:
+            print(f"提示：参考图还不存在（上一镜尾帧除外）：{detail}", file=sys.stderr)
 
     edit = {
         "sop_mode": data.get("sop_mode") or "story_be_cta",
@@ -161,11 +246,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--outdir", type=Path)
+    parser.add_argument("--check-refs", action="store_true", help="缺少参考图时失败。默认只提示；上一镜尾帧不要求已经存在")
     args = parser.parse_args(argv)
     source = args.input.resolve()
     try:
         data = json.loads(source.read_text(encoding="utf-8-sig"))
-        edit, jobs = compile_storyboard(data, source=source)
+        edit, jobs = compile_storyboard(
+            data, source=source, check_refs=args.check_refs, hint_missing_refs=not args.check_refs,
+        )
     except (OSError, json.JSONDecodeError, StoryboardError, mg.MediaGenError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2

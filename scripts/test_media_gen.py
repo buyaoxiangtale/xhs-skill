@@ -365,6 +365,110 @@ class MediaGenTests(unittest.TestCase):
             self.assertEqual(seen["video"]["dialogue"], spoken)
             self.assertEqual(seen["video"]["first_frame"].name, "frame_05.png")
 
+    def test_run_jobs_extracts_tail_before_edit_and_passes_seeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "ref.png").write_bytes(b"png")
+            (assets / "frame_05_end.png").write_bytes(b"end")
+            payload = {"jobs": [
+                {
+                    "shot_id": "V4",
+                    "style_id": "kr_manhwa_luxury",
+                    "dialogue": "",
+                    "video": "assets/clip_04.mp4",
+                    "video_prompt": "she waits",
+                },
+                {
+                    "shot_id": "V5",
+                    "style_id": "kr_manhwa_luxury",
+                    "dialogue": "好……这五年的情分，今天两清。",
+                    "video": "assets/clip_05.mp4",
+                    "refs": ["assets/ref.png"],
+                    "frame_prompt": "hand above the paper",
+                    "video_prompt": "she signs and says the line",
+                    "last_frame_from": "V4",
+                    "complexity": "high",
+                    "frame_seed": 11,
+                    "video_seed": 22,
+                    "end_frame": "assets/frame_05_end.png",
+                },
+            ]}
+            jobs = root / "media_jobs.json"
+            jobs.write_text(json.dumps(payload), encoding="utf-8")
+            order = []
+
+            def fake_extract(video, at, output, overwrite=False):
+                order.append("extract")
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(b"tail")
+                return {"output": str(output)}
+
+            def fake_edit(cfg, cfg_path, secrets, **kwargs):
+                order.append("edit")
+                self.assertEqual([path.name for path in kwargs["refs"]], ["ref.png", "clip_04_tail.png"])
+                self.assertTrue(kwargs["refs"][1].is_file())
+                self.assertEqual(kwargs["complexity"], "high")
+                self.assertEqual(kwargs["seed"], 11)
+                kwargs["output"].parent.mkdir(parents=True, exist_ok=True)
+                kwargs["output"].write_bytes(b"frame")
+                return {}
+
+            def fake_video(cfg, cfg_path, secrets, **kwargs):
+                order.append("video")
+                self.assertEqual(kwargs["seed"], 22)
+                self.assertEqual(kwargs["first_frame"].name, "frame_05.png")
+                self.assertEqual(kwargs["last_frame"].name, "frame_05_end.png")
+                kwargs["output"].write_bytes(b"video")
+                return {}
+
+            with mock.patch.object(mg, "extract_frame", side_effect=fake_extract), \
+                    mock.patch.object(mg, "run_edit", side_effect=fake_edit), \
+                    mock.patch.object(mg, "run_video", side_effect=fake_video):
+                mg.run_jobs(self.example, root / "m.json", [], jobs_path=jobs, shot_id="V5")
+            self.assertEqual(order, ["extract", "edit", "video"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "ref.png").write_bytes(b"png")
+            payload = {"jobs": [{
+                "shot_id": "V5",
+                "style_id": "kr_manhwa_luxury",
+                "dialogue": "",
+                "video": "assets/clip_05.mp4",
+                "refs": ["assets/ref.png"],
+                "frame_prompt": "hand above the paper",
+                "video_prompt": "she signs",
+                "end_frame": "assets/frame_05_end.png",
+                "video_seed": 7,
+            }]}
+            jobs = root / "media_jobs.json"
+            jobs.write_text(json.dumps(payload), encoding="utf-8")
+            cfg = json.loads(json.dumps(self.example))
+            cfg["video"]["t2v"].pop("last_frame_node")
+            seen = {}
+
+            def fake_edit(cfg, cfg_path, secrets, **kwargs):
+                kwargs["output"].parent.mkdir(parents=True, exist_ok=True)
+                kwargs["output"].write_bytes(b"frame")
+                return {}
+
+            def fake_video(cfg, cfg_path, secrets, **kwargs):
+                seen["last_frame"] = kwargs["last_frame"]
+                seen["seed"] = kwargs["seed"]
+                kwargs["output"].write_bytes(b"video")
+                return {}
+
+            with mock.patch.object(mg, "run_edit", side_effect=fake_edit), \
+                    mock.patch.object(mg, "run_video", side_effect=fake_video):
+                result = mg.run_jobs(cfg, root / "m.json", [], jobs_path=jobs, shot_id="V5")
+            self.assertIsNone(seen["last_frame"])
+            self.assertEqual(seen["seed"], 7)
+            self.assertIn("未配置 last_frame_node", str(result))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1193,6 +1193,15 @@ def run_sync_workflows(
     }
 
 
+def _job_seed(row: dict[str, Any], key: str) -> int | None:
+    if key not in row or row[key] in (None, ""):
+        return None
+    value = row[key]
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise MediaGenError(f"{key} 必须是非负整数")
+    return validate_seed(value)
+
+
 def _frame_output_for(video_rel: str) -> str:
     path = Path(video_rel)
     stem = path.stem
@@ -1238,36 +1247,58 @@ def run_jobs(
         frame_out = (root / frame_rel).resolve()
         refs = [(root / str(item)).resolve() for item in (row.get("refs") or [])]
         frame_prompt = str(row.get("frame_prompt") or "").strip()
-        if frame_prompt:
-            if frame_out.exists() and not overwrite:
-                results.append({"shot_id": shot, "step": "frame", "status": "skipped", "output": str(frame_out)})
-            elif refs:
-                run_edit(
-                    cfg, cfg_path, secrets, refs=refs, prompt=frame_prompt, output=frame_out,
-                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
-                )
-                results.append({"shot_id": shot, "step": "frame", "status": "ran", "output": str(frame_out)})
-            else:
-                run_t2i(
-                    cfg, cfg_path, secrets, prompt=frame_prompt, output=frame_out,
-                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
-                )
-                results.append({"shot_id": shot, "step": "frame", "status": "ran", "output": str(frame_out)})
-        first = frame_out if frame_prompt and frame_out.is_file() else None
-        if not first and row.get("last_frame_from"):
+        complexity = None if "complexity" not in row or row.get("complexity") is None else str(row.get("complexity"))
+        frame_seed = _job_seed(row, "frame_seed")
+        video_seed = _job_seed(row, "video_seed")
+        tail = None
+        if row.get("last_frame_from"):
             prev = by_id.get(row["last_frame_from"])
             if not isinstance(prev, dict) or not prev.get("video"):
                 raise MediaGenError(f"{shot} 的 last_frame_from 找不到对应镜头")
             prev_video = (root / str(prev["video"])).resolve()
             tail = prev_video.with_name(prev_video.stem + "_tail.png")
-            if not tail.exists() or overwrite:
+            if tail.exists() and not overwrite:
+                results.append({"shot_id": shot, "step": "tail", "status": "skipped", "output": str(tail)})
+            else:
                 extract_frame(prev_video, "tail", tail, overwrite=True)
-            first = tail
+                results.append({"shot_id": shot, "step": "tail", "status": "ran", "output": str(tail)})
+        if frame_prompt:
+            edit_refs = list(refs)
+            if tail is not None and all(path != tail for path in edit_refs):
+                edit_refs.append(tail)
+            if frame_out.exists() and not overwrite:
+                results.append({"shot_id": shot, "step": "frame", "status": "skipped", "output": str(frame_out)})
+            elif edit_refs:
+                run_edit(
+                    cfg, cfg_path, secrets, refs=edit_refs, prompt=frame_prompt, output=frame_out,
+                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite,
+                    transport=transport, complexity=complexity, seed=frame_seed,
+                )
+                results.append({"shot_id": shot, "step": "frame", "status": "ran", "output": str(frame_out)})
+            else:
+                run_t2i(
+                    cfg, cfg_path, secrets, prompt=frame_prompt, output=frame_out,
+                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite,
+                    transport=transport, complexity=complexity, seed=frame_seed,
+                )
+                results.append({"shot_id": shot, "step": "frame", "status": "ran", "output": str(frame_out)})
+        first = frame_out if frame_prompt and frame_out.is_file() else tail
+        end_rel = str(row.get("end_frame") or "").strip()
+        last_frame = None
+        if end_rel:
+            spec = ((cfg.get("video") or {}).get("t2v") or {})
+            if spec.get("last_frame_node"):
+                last_frame = (root / end_rel).resolve()
+                if not last_frame.is_file():
+                    raise MediaGenError(f"{shot} 的 end_frame 不存在：{last_frame.name}")
+            else:
+                results.append({"shot_id": shot, "step": "end_frame", "status": "skipped", "reason": "未配置 last_frame_node"})
         if video_out.exists() and not overwrite:
             results.append({"shot_id": shot, "step": "video", "status": "skipped", "output": str(video_out)})
             continue
         run_video(
             cfg, cfg_path, secrets, prompt=video_prompt, output=video_out, first_frame=first,
+            last_frame=last_frame, seed=video_seed,
             style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
         )
         results.append({"shot_id": shot, "step": "video", "status": "ran", "output": str(video_out)})

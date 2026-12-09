@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -89,6 +91,55 @@ class CompileStoryboardTests(unittest.TestCase):
             self.assertTrue((root / "video-edit.json").is_file())
             saved = json.loads((root / "media_jobs.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["style_id"], "kr_manhwa_luxury")
+
+    def test_optional_fields_and_ref_checks(self):
+        line = "好……这五年的情分，今天两清。"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            face = root / "assets" / "ref_face.png"
+            face.parent.mkdir()
+            face.write_bytes(b"png")
+            (root / "assets" / "frame_05_end.png").write_bytes(b"end")
+            first = _shot(1, "medium", 4.0)
+            second = _shot(2, "detail", 5.2, line)
+            second.update({
+                "last_frame_from": "V1",
+                "refs": ["assets/ref_face.png", "assets/clip_01_tail.png"],
+                "complexity": "high",
+                "frame_seed": 11,
+                "video_seed": 22,
+                "prompt_end_frame": "assets/frame_05_end.png",
+            })
+            _, jobs = cs.compile_storyboard(
+                self.story([first, second]), source=root / "storyboard.json", check_refs=True,
+            )
+            job = jobs["jobs"][1]
+            self.assertEqual(job["complexity"], "high")
+            self.assertEqual(job["frame_seed"], 11)
+            self.assertEqual(job["video_seed"], 22)
+            self.assertEqual(job["end_frame"], "assets/frame_05_end.png")
+            self.assertEqual(job["last_frame_from"], "V1")
+            self.assertIn("assets/clip_01_tail.png", job["refs"])
+
+            escaped = self.story([_shot(1, "medium", 4.0)])
+            escaped["shots"][0]["refs"] = ["../secret.png"]
+            with self.assertRaisesRegex(cs.StoryboardError, "相对路径"):
+                cs.compile_storyboard(escaped, source=root / "storyboard.json")
+
+            early = self.story([_shot(1, "medium", 4.0)])
+            early["shots"][0]["last_frame_from"] = "V2"
+            with self.assertRaisesRegex(cs.StoryboardError, "last_frame_from"):
+                cs.compile_storyboard(early, source=root / "storyboard.json")
+
+            missing = self.story([_shot(1, "medium", 4.0), _shot(2, "detail", 4.4)])
+            missing["shots"][1]["refs"] = ["assets/missing.png"]
+            with self.assertRaisesRegex(cs.StoryboardError, "参考图不存在"):
+                cs.compile_storyboard(missing, source=root / "storyboard.json", check_refs=True)
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                cs.compile_storyboard(missing, source=root / "storyboard.json", hint_missing_refs=True)
+            self.assertIn("assets/missing.png", buf.getvalue())
+            self.assertNotIn("clip_01_tail", buf.getvalue())
 
 
 if __name__ == "__main__":

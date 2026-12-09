@@ -10,9 +10,14 @@
 
 ```powershell
 python scripts/compile_storyboard.py --input "作品目录/storyboard.json"
+python scripts/compile_storyboard.py --input "作品目录/storyboard.json" --check-refs
 ```
 
 它写出同目录的 `video-edit.json` 和 `media_jobs.json`。不要手改剪辑稿里的字幕去迁就另一份 Prompt。
+
+每个镜头的 `refs` 必须是工作目录里的相对图片路径，不能写绝对路径，也不能用 `..` 跳出目录。默认只提示还不存在的参考图。加上 `--check-refs` 时，缺图会让编译失败。上一镜的尾帧 `clip_xx_tail.png` 可以先写进 `refs`，编译时不要求这张图已经落盘。
+
+单镜还可以写可选字段，编译后原样进入 `media_jobs.json`：`complexity`、`frame_seed`、`video_seed`，以及动作终点图 `end_frame`（也可以写成 `prompt_end_frame`）。同场景续接时写 `last_frame_from`，填上一镜的 id。
 
 画风预设在 `config/visual_styles.json`。`media_gen.py` 会在请求前拼上该画风的正向锁和排除词。分镜 Prompt 里禁止再写另一套画风的词。例如锁了 `kr_manhwa_luxury` 时，不能写 `photorealistic`、`DSLR`、`bokeh`、`porcelain skin`。
 
@@ -51,6 +56,8 @@ python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail -
 ```
 
 把这张图作为下一镜的 `--ref` 或 `--first-frame`。工作流配了 `last_frame_node` 时，还可以给 `video` 加 `--last-frame`，锁住动作终点。
+
+`run-jobs` 遇到 `last_frame_from` 时，会先抽出上一镜尾帧 `clip_xx_tail.png`，再跑这一镜的 `frame_prompt`。尾帧会补进这次 edit 的参考图；`refs` 里已经有它就不重复。生成出来的首帧仍是视频的第一帧。`frame_seed` 传给首帧，`video_seed` 传给视频，`complexity` 传给 edit。工作流里有 `last_frame_node` 时，`end_frame` 会作为 `run_video(..., last_frame=...)`。没有这个节点时，终点图不会送进视频请求。
 
 换了时间和地点时，要么改成同一晚、同一色温的空间，要么在切过来之前加不超过一行的时间标，并给 0.3 秒叠黑。
 
