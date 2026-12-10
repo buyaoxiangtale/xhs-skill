@@ -9,6 +9,7 @@ from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError
 
+import audit_audio
 import tts_cosyvoice as tts
 
 
@@ -100,6 +101,82 @@ class TtsCosyVoiceTests(unittest.TestCase):
         self.assertIn("InvalidParameter", text)
         self.assertIn("voice rejected", text)
         self.assertNotIn("secret-key", text)
+
+    def test_plus_and_flash_follow_the_voice(self):
+        wav = _wav_bytes()
+        seen = []
+
+        def opener(request, timeout=0):
+            seen.append(request)
+            if request.get_header("Authorization"):
+                return _Response(json.dumps({"output": {"audio": {"url": "https://audio.example/line.wav"}}}).encode())
+            return _Response(wav)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = {
+                "cast": [
+                    {"id": "Evelyn", "voice_id": "longanfengyue_v3.1", "model": tts.PLUS_MODEL},
+                    {"id": "Adrian", "voice_id": "longcheng_v3.1", "model": tts.FLASH_MODEL},
+                    {"id": "Nathan", "voice_id": "xunanchuan_v3.1"},
+                ],
+                "shots": [
+                    {"id": "V1", "speaker": "Evelyn", "subtitle": "好。"},
+                    {"id": "V2", "speaker": "Adrian", "subtitle": "没来。"},
+                    {"id": "V3", "speaker": "Nathan", "subtitle": "签字。"},
+                ],
+            }
+            written = tts.assign_lines(
+                data, root, key="secret-key", rate=1.12, sample_rate=24000,
+                model="", overwrite=True, opener=opener,
+            )
+            self.assertEqual(written, ["assets/voice_v01.wav", "assets/voice_v02.wav", "assets/voice_v03.wav"])
+            models = [json.loads(request.data.decode("utf-8"))["model"] for request in seen[0::2]]
+            self.assertEqual(models, [tts.PLUS_MODEL, tts.FLASH_MODEL, tts.PLUS_MODEL])
+            self.assertEqual(len({row["voice_id"] for row in tts.voice_catalog().values()}), 86)
+            voice_id, model, _row = tts.resolve_voice("aliyun_vd_female_mature_cold")
+            self.assertEqual(model, tts.PLUS_MODEL)
+            self.assertIn("vd-ifline", voice_id)
+            with self.assertRaisesRegex(tts.TtsError, "不能改用"):
+                tts.resolve_voice("aliyun_vd_female_mature_cold", tts.FLASH_MODEL)
+            with self.assertRaisesRegex(tts.TtsError, "不在 86"):
+                tts.resolve_voice("longxiaoxia_v2", "")
+
+            data = {
+                "cast": [{"id": "Evelyn", "voice_id": "aliyun_vd_female_mature_cold",
+                          "instruction": "压着委屈说，不要播音腔。"}],
+                "shots": [{"id": "V1", "speaker": "Evelyn", "subtitle": "好。"}],
+            }
+            seen.clear()
+            tts.assign_lines(
+                data, root, key="secret-key", rate=None, sample_rate=24000,
+                model="", overwrite=True, opener=opener,
+            )
+            sent = json.loads(seen[0].data.decode("utf-8"))
+            self.assertEqual(sent["model"], tts.PLUS_MODEL)
+            self.assertEqual(sent["input"]["voice"], voice_id)
+            self.assertEqual(sent["input"]["instruction"], "压着委屈说，不要播音腔。")
+            self.assertEqual(sent["input"]["rate"], 1.0)
+
+    def test_tighten_wav_removes_dead_air(self):
+        import array
+        rate = 8000
+        silence = array.array("h", [0] * rate)
+        tone = array.array("h", [1200, -1200] * (rate // 2))
+        source = silence + tone + silence + tone + (array.array("h", [0] * rate))
+        buffer = BytesIO()
+        with wave.open(buffer, "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(rate)
+            handle.writeframes(source.tobytes())
+        tightened = tts.tighten_wav(buffer.getvalue())
+        with wave.open(BytesIO(tightened), "rb") as handle:
+            self.assertLess(handle.getnframes() / handle.getframerate(), 2.6)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "line.wav"
+            path.write_bytes(tightened)
+            self.assertEqual(audit_audio.audit_wav(str(path), expect_speech=True), [])
 
 
 if __name__ == "__main__":

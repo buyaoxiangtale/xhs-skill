@@ -6,7 +6,8 @@
   "accent": "#d4b88c",
   "comment_seed": "如果是你，这一步会选哪个？",
   "cast": [
-    {"id": "Evelyn", "voice_id": "longxiaoxia_v2"}
+    {"id": "Evelyn", "voice_id": "aliyun_vd_female_mature_cold", "instruction": "压着委屈说，不要播音腔。"},
+    {"id": "Adrian", "voice_id": "aliyun_vd_male_young_cold_low"}
   ],
   "props": [
     {"id": "folder", "appearance": "one cream acquisition folder, no readable text"}

@@ -107,15 +107,15 @@ python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail -
 
 视频素材默认 `clip_audio: false`，模型只出画面。台词先按 `cast` 里的固定 `voice_id` 生成 16-bit wav，镜头写上 `audio`，编译会把这条路径写进剪辑稿，并按去掉首尾死静音后的实测时长再加 0.15 秒回填 `seconds`。没有台词的镜头不要填 `audio`。同一段视频上的后一刀按倍速承接上一刀用掉的素材，不要手写 `start`。倍速后的入点加本刀时长如果超出原素材，剪辑直接报错，避免尾部冻帧。音效绑 `on_choice_select` 或 `on_stamp_enter`，不要手算秒数。配乐是全片一条连续 BGM，人声用侧链压低。`music_drop` 可以写 `true`（段首骤停）、一个秒数，或 `on_choice_select` / `on_stamp_enter`，音乐在那个时刻停 0.35 秒。`camera` 可以写 `punch_in`，`speed` 可以写 1.25–1.35，转场可以写 `flash_black` 或 `whip_pan`。
 
-阿里云 CosyVoice 的密钥只放环境变量 `DASHSCOPE_API_KEY`。工作区接口再加 `DASHSCOPE_WORKSPACE_ID`。不要把密钥写进仓库或作品目录。
+配音用阿里云 Qwen-Audio 3.1。86 个音色在 `references/qwen_tts_voices.json`，`cast.voice_id` 填 `profile_id` 或音色 ID。声音设计音色走 `qwen-audio-3.1-tts-plus`，系统精品音色走 `qwen-audio-3.1-tts-flash`，四个旗舰音色默认走 plus，也可以改成 flash。合成会带上这个音色的语气说明，避免播音腔；角色上的 `instruction` 可以覆盖。省略 `--rate` 时用语速表里的 speed。密钥只放环境变量 `DASHSCOPE_API_KEY`。工作区接口再加 `DASHSCOPE_WORKSPACE_ID`。不要把密钥写进仓库或作品目录。
 
 ```powershell
-python scripts/tts_cosyvoice.py --input "作品目录/storyboard.json" --rate 1.12
+python scripts/tts_cosyvoice.py --input "作品目录/storyboard.json"
 python scripts/compile_storyboard.py --input "作品目录/storyboard.json"
 python scripts/audit_audio.py --wav "作品目录/assets/voice_v01.wav" --expect speech
 ```
 
-`--rate` 用 1.1–1.15 可以把一句压到大约 2.2–3.5 秒。对白里的英文名要先听一遍；中英混读发硬时，改成中文名或减少停顿标点。生成结果是 24000Hz、16-bit wav。
+对白里的英文名要先听一遍；中英混读发硬时，改成中文名或减少停顿标点。生成结果是 24000Hz、16-bit wav。角色戏不要用龙安风悦这类播报音色。
 
 仍需要原声衔接时，`video-edit.json` 的段上可以写：
 
