@@ -27,6 +27,12 @@ python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso
 - 批跑只为口型镜（`lip_sync: true`）上传配音。短于 2 秒的口型 WAV 在请求中垫尾到 2.1 秒。画外音镜照常把原 WAV 加进剪辑，秘塔默认只生成画面。生成素材按 `clip_seconds` 和上传音频的时长向上取整，至少 4 秒。
 - 批量制作的直传图写到单镜 `video_refs`。可以同时使用 `prompt_frame`、生图 `refs` 和视频 `video_refs`，逐镜看 `media_jobs.json` 的 `image_roles`。需要强制续接或锁动作终点时，用画外音。`prompt_end_frame` 的工作方式和分步验收命令见[出图与首尾帧规范](prompt-craft.md)。
 
+- `scripts/metaso_h3.py` 会自动将分镜提示词包装为 H3 原生 3 段式（首帧/首尾帧静音）或 6 段式（多图参考/音频口型）方言，并透传 `speaker`（`<Subject 1>` + `<d>[Chinese] ...</d>`）与 `silent_on_screen`（`lips remain closed`），同时强制 `non_diegetic_music: N/A` 防止模型自配冲突 BGM。
+- 推荐 **先 480p 试跑 → 过 Gate B → 再 1080p 覆盖升级**：
+  ```powershell
+  python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso.json" run-jobs --jobs "作品目录/media_jobs.json" --resolution 1080p --overwrite
+  ```
+
 输出旁的 `*.metaso.json` 记录异步任务 ID 和用量。因断线或轮询超时需要恢复时，用原命令、原素材和同一输出路径继续。测试新分辨率时用新的输出文件名。生成视频和提示词账本保存至本地。[秘塔 H3 API 文档](https://metaso.cn/minimax-h3/api-docs)
 
 ---

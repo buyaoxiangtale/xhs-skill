@@ -73,8 +73,8 @@ class CompileStoryboardTests(unittest.TestCase):
             cs.compile_storyboard(same_size, source=Path("storyboard.json"))
 
         too_many_faces = [
-            _shot(i, size, 3.4 + i * 0.2, "就这一句台词。", lip=True)
-            for i, size in enumerate(("medium", "detail", "ots"), 1)
+            _shot(i, size, 3.4 + (i % 2) * 0.2, "就这一句台词。", lip=True)
+            for i, size in enumerate(("medium", "close", "ots", "medium", "close"), 1)
         ]
         with self.assertRaisesRegex(cs.StoryboardError, "正脸开口"):
             cs.compile_storyboard(self.story(too_many_faces), source=Path("storyboard.json"))
@@ -420,6 +420,40 @@ class CompileStoryboardTests(unittest.TestCase):
         edit, _jobs = cs.compile_storyboard(self.story([plain]), source=Path("storyboard.json"))
         self.assertEqual(edit["segments"][0]["shots"][0]["speed"], 1.25)
         self.assertEqual(edit["segments"][0]["music"], 0)
+
+
+
+    def test_metaso_front_facing_lip_sync_guardrail_and_golden_example(self):
+        # 4 lip_sync shots should now be allowed
+        four_faces = [
+            _shot(i, size, 3.4 + (i % 2) * 0.2, "就这一句台词。", lip=True)
+            for i, size in enumerate(("medium", "close", "medium", "close"), 1)
+        ]
+        story = self.story(four_faces)
+        story["provider"] = "metaso"
+        story["shots"][0]["silent_on_screen"] = ["Adrian"]
+        _edit, jobs = cs.compile_storyboard(story, source=Path("storyboard.json"))
+        self.assertEqual(jobs["jobs"][0]["speaker"], "Evelyn")
+        self.assertEqual(jobs["jobs"][0]["silent_on_screen"], ["Adrian"])
+
+        # Front-facing close/medium with dialogue + lip_sync=False must fail on metaso unless mouth_visible=False
+        bad = self.story([_shot(1, "close", 3.0, "签字。", lip=False)])
+        bad["provider"] = "metaso"
+        with self.assertRaisesRegex(cs.StoryboardError, "lip_sync: true"):
+            cs.compile_storyboard(bad, source=Path("storyboard.json"))
+
+        bad["shots"][0]["mouth_visible"] = False
+        cs.compile_storyboard(bad, source=Path("storyboard.json"))
+
+        # Golden example must compile cleanly
+        example_path = Path(__file__).resolve().parent.parent / "examples" / "storyboard.example.json"
+        example_data = json.loads(example_path.read_text(encoding="utf-8"))
+        ex_edit, ex_jobs = cs.compile_storyboard(example_data, source=example_path)
+        self.assertEqual(len(ex_edit["segments"]), 4)
+        self.assertEqual(ex_jobs["jobs"][1]["speaker"], "Adrian")
+        self.assertEqual(ex_jobs["jobs"][1]["silent_on_screen"], ["Evelyn"])
+        timeline = cs.render_blind_timeline(example_data, ex_edit["segments"])
+        self.assertIn("三问因果自测", timeline)
 
 
 if __name__ == "__main__":

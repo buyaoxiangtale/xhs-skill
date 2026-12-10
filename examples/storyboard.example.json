@@ -5,17 +5,18 @@
   "sop_mode": "story_be_cta",
   "lang": "zh",
   "accent": "#d4b88c",
-  "comment_seed": "如果是你，这一步会选哪个？",
+  "comment_seed": "如果是你，你会签字，还是直接拨通这通电话？",
   "cast": [
     {
       "id": "Evelyn",
       "voice_id": "longanlingxin_v3.1",
-      "instruction": "低声克制地说话，带一点委屈和停顿，像真人在安静房间里私下交谈。",
+      "instruction": "低声克制地说话，带一点委屈和停顿，像真人在安静房间里私下交谈，绝不用播音腔。",
       "gender": "female"
     },
     {
       "id": "Adrian",
       "voice_id": "aliyun_vd_male_young_cold_low",
+      "instruction": "压低声音、冷淡笃定，像居高临下直接下命令，句尾短促利落。",
       "gender": "male"
     }
   ],
@@ -23,70 +24,148 @@
     {
       "id": "folder",
       "appearance": "one cream acquisition folder, no readable text",
-      "appearance_zh": "一只米白色文件夹，封面无可读文字"
+      "appearance_zh": "一只米白色收购文件夹，封面无可读文字"
+    },
+    {
+      "id": "phone",
+      "appearance": "black smartphone with glowing screen showing an unsent call screen, no readable text",
+      "appearance_zh": "一部亮屏黑壳手机，屏幕微光映亮指尖，画面无可读文字"
     }
   ],
   "shots": [
     {
       "id": "V1",
       "stage": "story",
-      "purpose": "中景交代她在等",
-      "on_screen": "深色长发的女人坐在夜间餐桌旁，手里攥着一只文件夹。",
+      "purpose": "开场中景立住人物、文件夹与亮屏手机三者关系",
+      "on_screen": "深色长发的女人坐在夜间餐桌旁，左手按着米白色文件夹，右手停在桌面亮屏手机旁，抬眼看向门口。",
       "scene_block": "dining_night",
       "shot_size": "medium",
-      "seconds": 4.2,
+      "seconds": 3.4,
       "video": "assets/clip_01.mp4",
       "speaker": "",
       "subtitle": "",
       "lip_sync": false,
+      "silent_on_screen": [
+        "Evelyn"
+      ],
       "video_refs": [
         "assets/ref_evelyn_face.png",
         "assets/bg_dining_night.png"
       ],
       "prop_ids": [
-        "folder"
+        "folder",
+        "phone"
       ],
-      "prompt_video": "图片1参考女人的五官和发型。图片2参考餐厅和夜间灯光。她坐在餐桌旁，攥紧文件夹边缘，抬眼看向门口。"
+      "prompt_video": "图片1参考女人的五官和发型，图片2参考餐厅夜间灯光与陈设。0-1.0s：她坐在桌旁低头盯着桌面亮屏手机，左手收紧压住米白色文件夹边缘；1.0-2.2s：门外脚步声逼近，她指尖一顿，迅速将手机屏幕扣向桌面；2.2-3.4s：她抬眼冷冷看向门口方向，肩膀微绷，呼吸放缓，机位平稳轻推。"
     },
     {
       "id": "V2",
       "stage": "story",
-      "purpose": "男人只说一句命令",
-      "on_screen": "黑发男人停在桌边，胸口以上近景，眼睛与嘴都在画面内。",
+      "purpose": "男人正脸近景对口型下令，女人前景静默反应",
+      "on_screen": "黑发男人停在桌边胸口以上近景，眼睛与嘴清晰在画面中上部；桌对面的女人只露侧影闭嘴静听。",
       "scene_block": "dining_night",
       "shot_size": "close",
-      "seconds": 1.2,
+      "seconds": 1.6,
       "video": "assets/clip_02.mp4",
       "speaker": "Adrian",
       "subtitle": "签字。",
       "lip_sync": true,
+      "silent_on_screen": [
+        "Evelyn"
+      ],
       "video_refs": [
         "assets/ref_adrian_face.png",
         "assets/bg_dining_night.png"
       ],
-      "prompt_video": "图片1参考男人的五官和发型。图片2参考餐厅灯光。胸口以上近景，眼睛与嘴位于画面中上部。他低头看向桌对面，右侧留空。"
+      "prompt_video": "图片1参考男人的五官与发型，图片2参考餐厅暖灯。胸口以上近景，眼睛与嘴位于画面中上部，右侧留白。0-0.6s：他垂眸俯视桌对面，下颌微抬；0.6-1.2s：利落开口吐字，眼神毫无波澜；1.2-1.6s：闭嘴停顿，眼神定格压迫感。固定机位。"
     },
     {
-      "id": "V5",
+      "id": "V3",
       "stage": "story",
-      "purpose": "局部签字，用画外音和字幕",
-      "on_screen": "女人的手握笔在纸上写完最后一笔，画面只看见纸、笔和指尖。",
+      "purpose": "手部特写签字 + 快节奏双刀画外音交代两清",
+      "on_screen": "女人的手握笔在纸上划完最后一笔并松手落笔，画面只见手、笔、米白色文件夹与一旁暗下的手机。",
       "scene_block": "dining_night",
       "shot_size": "detail",
-      "seconds": 5.2,
-      "video": "assets/clip_05.mp4",
+      "seconds": 4.4,
+      "video": "assets/clip_03.mp4",
       "speaker": "Evelyn",
       "subtitle": "好……这五年的情分，今天两清。",
       "lip_sync": false,
+      "speed": 1.25,
       "refs": [
         "assets/bg_dining_night.png"
       ],
       "prop_ids": [
-        "folder"
+        "folder",
+        "phone"
       ],
-      "prompt_frame": "Use the provided reference for the dining-table surface and light. Tight over-table detail, with the hand and pen tip in the upper-middle third. Keep the lower 25% and right 15% uncluttered. She holds the pen tip just above the paper, wrist still. The cream folder lies flat. Warm lamp from camera right, no readable text.",
-      "prompt_end_frame": "The pen tip rests at the end of the final stroke. Keep the paper and cream folder fixed and leave the lower 25% and right 15% uncluttered.",
-      "prompt_video": "图片1锁起手构图。笔尖落在纸上，平稳划完一笔，停在图片2的终点位置。固定机位，背景和暖灯不动。"
+      "prompt_frame": "Use the provided reference for the dining-table surface and directional warm lamp light. Tight over-table detail, with the hand, pen tip and glowing black smartphone placed in the upper-middle third. Keep the lower 25% and right 15% clean and uncluttered. Her hand hovers just above the paper holding a pen, wrist still. The cream folder lies flat beside the phone. No text, no watermark.",
+      "prompt_end_frame": "The pen tip rests at the end of the final stroke and her fingers release the pen slightly, while the cream folder and phone stay fixed in place.",
+      "prompt_video": "图片1锁起手构图。0-1.2s：手腕下沉，笔尖靠近并触碰纸面；1.2-3.0s：手腕发力平稳划完最后一笔，纸面轻微受压；3.0-4.4s：指尖松开笔杆停在图片2的终点位置，旁边亮屏手机屏幕熄灭。固定机位，暖灯方向不变。",
+      "cuts": [
+        {
+          "at": 0.0,
+          "video": "assets/clip_03.mp4",
+          "speaker": "Evelyn",
+          "subtitle": "好……这五年的情分，今天两清。",
+          "caption": "subtitle"
+        },
+        {
+          "at": 0.52,
+          "video": "assets/clip_03.mp4",
+          "speaker": "Evelyn",
+          "subtitle": "好……这五年的情分，今天两清。",
+          "caption": "subtitle",
+          "camera": [
+            [0.5, 0.46, 1.0],
+            [0.5, 0.42, 1.18]
+          ]
+        }
+      ],
+      "effects": [
+        {
+          "path": "assets/sfx_pen.wav",
+          "at": 0.4,
+          "gain": 0.7
+        }
+      ]
+    },
+    {
+      "id": "V4",
+      "stage": "be",
+      "purpose": "坏结局爆发：角色第一人称失落收尾，不用旁白念稿",
+      "on_screen": "空荡餐桌全景，男人拿着合上的米白色文件夹转身离去，女人独自留在原地，桌面手机屏幕彻底暗下。",
+      "scene_block": "dining_night",
+      "shot_size": "wide",
+      "seconds": 3.8,
+      "video": "assets/clip_04.mp4",
+      "speaker": "Evelyn",
+      "subtitle": "原来从头到尾，只有我当了真。",
+      "instruction": "声音极轻，像自言自语后彻底泄气，带一丝苦笑。",
+      "lip_sync": false,
+      "mouth_visible": false,
+      "music_drop": "on_stamp_enter",
+      "stamp": {
+        "badge": "BAD END",
+        "title": "坏结局：五年两清",
+        "tone": "crimson"
+      },
+      "effects": [
+        {
+          "path": "assets/sfx_impact.wav",
+          "event": "on_stamp_enter",
+          "gain": 0.9
+        }
+      ],
+      "video_refs": [
+        "assets/ref_evelyn_face.png",
+        "assets/bg_dining_night.png"
+      ],
+      "prop_ids": [
+        "folder",
+        "phone"
+      ],
+      "prompt_video": "图片1参考女人，图片2参考夜间餐厅全景。0-1.4s：右侧男人背影合上米白色文件夹大步离开画面；1.4-2.6s：她垂肩站在桌边未回头，灯光只照亮半侧轮廓；2.6-3.8s：镜头缓缓后拉，空餐桌与熄屏手机留在画面中央。无文字。"
     }
   ]
 }

@@ -359,10 +359,15 @@ def assign_lines(data: dict, root: Path, *, key: str, rate: float | None, sample
     return written
 
 
+_ANNOUNCER_VOICE_RE = re.compile(r"播报|新闻|客服|主持|公告|广播|电台|旁白播音")
+
+
 def inspect_lines(data: dict, root: Path, *, shot_ids: set[str] | None = None) -> list[dict]:
-    """Audit generated wav files and surface duration or CN/EN mix warnings before video gen."""
+    """Audit generated wav files and surface duration, voice archetype, or CN/EN mix warnings."""
     report = []
     lang = str(data.get("lang") or "zh").strip().lower()
+    voices = _cast(data)
+    catalog = voice_catalog()
     for shot in data.get("shots") or []:
         if not isinstance(shot, dict):
             continue
@@ -383,6 +388,17 @@ def inspect_lines(data: dict, root: Path, *, shot_ids: set[str] | None = None) -
         line = str(shot.get("subtitle") or "")
         if lang == "zh" and re.search(r"[A-Za-z]{2,}", line):
             warnings.append("中文台词含英文词，请先试听确认无中英混读生硬")
+        speaker = str(shot.get("speaker") or "").strip()
+        cast_row = voices.get(speaker) if speaker else None
+        if cast_row:
+            voice_id = cast_row["voice_id"]
+            profile = catalog.get(voice_id) or {}
+            blob = " ".join(str(profile.get(k) or "") for k in ("name", "description", "scene", "style", "tags"))
+            if _ANNOUNCER_VOICE_RE.search(blob) or voice_id == "longanfengyue_v3.1":
+                warnings.append(f"音色 {voice_id} 偏播报/新闻腔，角色剧情戏建议改用表演型音色")
+            eff_instr = str(shot.get("instruction") or "").strip() or cast_row["instruction"]
+            if not eff_instr:
+                warnings.append("缺少表演指令（instruction），建议补充情绪与语态描述以防平读")
         report.append({"shot_id": shot_id, "audio": rel, "seconds": dur, "warnings": warnings})
     return report
 

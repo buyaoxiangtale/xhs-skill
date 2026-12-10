@@ -332,9 +332,10 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
     from video_edit import compose_audio, cut_frames, frames, timing, validate_double_be_sop
 
     fps = int(vcfg.get("fps", 30))
-    counts = timing(shots, fps, vcfg.get("max_seconds", 60))
-    sop_report = None
     sop_mode = pack.get("sop_mode")
+    max_sec = max(int(vcfg.get("max_seconds", 60)), 75 if sop_mode == "story_be_cta" else 60)
+    counts = timing(shots, fps, max_sec)
+    sop_report = None
     if sop_mode in {"be_rewrite", "double_be_rewrite", "story_be_cta"}:
         sop_report = validate_double_be_sop(shots, counts, fps, sop_mode=sop_mode)
         if not sop_report["ok"]:
@@ -374,7 +375,8 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
             if sop_mode == "story_be_cta":
                 timeline += [
                     "", "## 全视频故事 → 坏结局 → 平台弹窗 SOP 质检", "",
-                    f"- 总时长：{sop_report['metrics']['total_seconds']}s（推荐 35–55s，上限 60s）",
+                    f"- 总时长：{sop_report['metrics']['total_seconds']}s（推荐 45–65s，上限 75s）",
+                    f"- 切镜密度：{sop_report['metrics'].get('total_cuts', 0)} 刀（平均 {sop_report['metrics'].get('avg_cut_seconds', 0)}s/刀）",
                     f"- 全视频片段占比：{round(sop_report['metrics']['video_cut_ratio'] * 100)}%",
                     f"- 选项露出时刻：{sop_report['metrics']['choice_start_seconds']}s",
                     f"- 互动选错时刻：{sop_report['metrics']['choice_selected_seconds']}s",
@@ -430,6 +432,146 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
         # Publish the rendered file only after all cuts and previews were generated.
         os.replace(staged, mp4)
     say(f"[video] {mp4} · {len(images)} 个画面 · {sum(counts) / fps:.1f}s")
+    return 0
+
+
+def _animatic_placeholder(dest: Path, w: int, h: int, label: str, purpose: str, fp: str) -> str:
+    from PIL import ImageDraw, ImageFont
+    from render import get_font, wrap
+
+    im = Image.new("RGB", (w, h), (16, 20, 30))
+    draw = ImageDraw.Draw(im)
+    try:
+        title_font = get_font(fp, max(28, w // 22)) if fp else ImageFont.load_default()
+        body_font = get_font(fp, max(22, w // 28)) if fp else ImageFont.load_default()
+    except OSError:
+        title_font = body_font = ImageFont.load_default()
+    draw.text((w // 12, h // 4), f"ANIMATIC · {label}", fill=(212, 184, 140), font=title_font)
+    y = h // 4 + max(56, w // 14)
+    for line in wrap(purpose or "待生成视频片段", body_font, int(w * 0.82))[:6]:
+        draw.text((w // 12, y), line, fill=(226, 232, 240), font=body_font)
+        y += max(36, w // 20)
+    im.save(dest)
+    return str(dest)
+
+
+def build_animatic_edit(workdir: Path, edit_data: dict, storyboard_data: dict | None,
+                        tmp: Path, *, w: int = 720, h: int = 1280, fp: str = "") -> dict:
+    """Replace missing video clips with frame stills/refs/placeholders for fast animatic pre-viz."""
+    shot_refs: dict[str, list[str]] = {}
+    if isinstance(storyboard_data, dict):
+        for row in storyboard_data.get("shots") or []:
+            if not isinstance(row, dict):
+                continue
+            vid = str(row.get("video") or "").strip().replace("\\", "/")
+            if not vid:
+                continue
+            cands = []
+            for key in ("video_refs", "refs"):
+                for item in row.get(key) or []:
+                    if isinstance(item, str) and item.strip():
+                        cands.append(item.strip())
+            shot_refs[vid] = cands
+
+    out_data = json.loads(json.dumps(edit_data, ensure_ascii=False))
+    placeholder_idx = 0
+    for seg_idx, seg in enumerate(out_data.get("segments") or [], 1):
+        purpose = str(seg.get("purpose") or f"段 {seg_idx}")
+        for cut_idx, cut in enumerate(seg.get("shots") or [], 1):
+            vid = str(cut.get("video") or "").strip()
+            if not vid:
+                continue
+            vid_path = (workdir / vid).resolve()
+            if vid_path.is_file():
+                continue
+            norm = vid.replace("\\", "/")
+            still_path = None
+            # 1) Try derived frame_XX.png from clip_XX.mp4
+            v_p = Path(norm)
+            if v_p.stem.startswith("clip_"):
+                derived = (workdir / v_p.with_name("frame_" + v_p.stem[5:] + ".png")).resolve()
+                if derived.is_file():
+                    still_path = str(derived)
+            # 2) Try storyboard video_refs / refs
+            if still_path is None:
+                for cand in shot_refs.get(norm, []):
+                    cand_path = (workdir / cand).resolve()
+                    if cand_path.is_file():
+                        still_path = str(cand_path)
+                        break
+            # 3) Fallback to a labeled placeholder card
+            if still_path is None:
+                placeholder_idx += 1
+                ph = tmp / f"animatic_ph_{placeholder_idx:02d}.png"
+                still_path = _animatic_placeholder(ph, w, h, f"S{seg_idx}.{cut_idx}", purpose, fp)
+            cut.pop("video", None)
+            cut.pop("start", None)
+            cut["clip_audio"] = False
+            cut["image"] = still_path
+    return out_data
+
+
+def cmd_animatic(args) -> int:
+    """用静图+真实配音+字幕+选项卡快速导出 Animatic 节奏预演片（out/video/animatic.mp4）。"""
+    from tempfile import TemporaryDirectory
+    from video_edit import compose_audio, frames, read_edit, timing
+
+    wd = Path(args.workdir).resolve()
+    edit_file = wd / "video-edit.json"
+    if not edit_file.is_file():
+        raise ValueError(f"缺少 {edit_file}，请先运行 compile_storyboard.py")
+    edit_raw = load_json(edit_file)
+    sb_file = wd / "storyboard.json"
+    sb_raw = load_json(sb_file) if sb_file.is_file() else None
+
+    defaults, profiles, _platforms, styles = load_configs()
+    fp = font_path(defaults)
+    vcfg = defaults.get("video", {})
+    prof = profiles[getattr(args, "profile", None) or "vertical_916"]
+    fps = int(vcfg.get("fps", 30))
+    # Minimal pack shim so animatic can run even before post.json/images are ready.
+    pack = read_pack(wd) if (wd / "post.json").is_file() else {
+        "project": wd.name, "style": "otome", "theme": edit_raw.get("theme", "noir_cinema"),
+        "story_digest": "animatic", "images": [], "audio": [],
+    }
+    style = styles.get(pack.get("style", "otome"), styles["otome"])
+    out = workdir_out(wd, pack) if (wd / "post.json").is_file() else (wd / "out")
+    cache = wd / ".promo-cache" / "animatic"
+    cache.mkdir(parents=True, exist_ok=True)
+    mp4 = out / "video" / "animatic.mp4"
+    mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    with TemporaryDirectory(prefix="animatic-", dir=cache) as folder:
+        tmp = Path(folder)
+        anim_edit = build_animatic_edit(wd, edit_raw, sb_raw, tmp, w=prof["w"], h=prof["h"], fp=fp)
+        anim_json = tmp / "animatic-edit.json"
+        # Resolve relative asset paths against workdir before writing into tmp
+        if anim_edit.get("music") and not Path(anim_edit["music"]).is_absolute():
+            anim_edit["music"] = str((wd / anim_edit["music"]).resolve())
+        for seg in anim_edit.get("segments") or []:
+            if seg.get("audio") and not Path(seg["audio"]).is_absolute():
+                seg["audio"] = str((wd / seg["audio"]).resolve())
+            for cue in seg.get("effects") or []:
+                if cue.get("path") and not Path(cue["path"]).is_absolute():
+                    cue["path"] = str((wd / cue["path"]).resolve())
+            for cut in seg.get("shots") or []:
+                for k in ("image", "video"):
+                    if cut.get(k) and not Path(cut[k]).is_absolute():
+                        cut[k] = str((wd / cut[k]).resolve())
+        anim_json.write_text(json.dumps(anim_edit, ensure_ascii=False, indent=2), encoding="utf-8")
+        parsed = read_edit(anim_json, pack)
+        shots = plan_shots({**pack, **parsed})
+        counts = timing(shots, fps, max(int(vcfg.get("max_seconds", 60)), 75))
+        track = compose_audio(shots, counts, fps, parsed["edit_music"], tmp)
+        staged = tmp / "animatic.mp4"
+        stream = frames(shots, counts, fps, prof, fp, parsed["edit_accent"],
+                        lambda shot: _shot_base(shot, prof, fp, style),
+                        theme_id=parsed.get("edit_theme") or pack.get("theme", "noir_cinema"))
+        sfx.encode_frames_pipe(stream, prof["w"], prof["h"], fps, track, staged,
+                               crf=int(vcfg.get("crf", 24)), total_frames=sum(counts))
+        import os
+        os.replace(staged, mp4)
+    say(f"[animatic] {mp4} · {len(shots)} 段 · {sum(counts) / fps:.1f}s")
     return 0
 
 
@@ -1233,6 +1375,8 @@ def main() -> int:
     p = sub.add_parser("images"); p.add_argument("--profiles", nargs="*")
     p = sub.add_parser("video"); p.add_argument("--profile",
                                                 default="vertical_916")
+    p = sub.add_parser("animatic", help="用静图+真实配音+字幕快速导出节奏预演片")
+    p.add_argument("--profile", default="vertical_916")
     p = sub.add_parser("copy"); p.add_argument("--llm", action="store_true",
                                                help="用大模型生成（花配额，先确认）")
     p = sub.add_parser("check"); p.add_argument("--profile", default="vertical_916")
@@ -1270,6 +1414,8 @@ def main() -> int:
         return cmd_images(args)
     if args.cmd == "video":
         return cmd_video(args)
+    if args.cmd == "animatic":
+        return cmd_animatic(args)
     if args.cmd == "copy":
         return cmd_copy(args)
     if args.cmd == "check":

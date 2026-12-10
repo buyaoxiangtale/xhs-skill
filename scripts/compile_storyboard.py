@@ -495,6 +495,34 @@ def compile_storyboard(
             _reject_speech_prompt(where, video_prompt, spoken)
         if shot.get("lip_sync") is True and subtitle.strip():
             lip_sync += 1
+        mouth_visible = shot.get("mouth_visible")
+        if mouth_visible is not None and not isinstance(mouth_visible, bool):
+            raise StoryboardError(f"{where}.mouth_visible 须为布尔值")
+        if (
+            spoken
+            and stage not in _PACE_SKIP_STAGES
+            and shot.get("lip_sync") is not True
+            and shot_size in {"close", "closeup", "medium"}
+            and mouth_visible is not False
+        ):
+            if provider == "metaso":
+                raise StoryboardError(
+                    f"{where} 景别为 {shot_size} 且有对白，正脸露嘴镜头须设 lip_sync: true；"
+                    "若为背影/侧影/手物画外音，请改用 detail/ots 或显式标注 mouth_visible: false"
+                )
+            if hint_prompts and shot_size in {"close", "closeup"}:
+                print(
+                    f"提示：{shot_id} 景别为 {shot_size} 且有对白但未开 lip_sync；如正脸露嘴请改设 lip_sync: true",
+                    file=sys.stderr,
+                )
+        raw_silent = shot.get("silent_on_screen")
+        silent_on_screen: list[str] = []
+        if raw_silent not in (None, []):
+            if not isinstance(raw_silent, list) or not all(
+                isinstance(item, str) and item.strip() for item in raw_silent
+            ):
+                raise StoryboardError(f"{where}.silent_on_screen 必须是非空字符串数组")
+            silent_on_screen = [item.strip() for item in raw_silent]
         _check_line_pace(where, stage, float(seconds), spoken, shot.get("lip_sync") is True)
         video = _safe_relative(_need_str(shot, "video", where), f"{where}.video")
         last_from = str(shot.get("last_frame_from") or "").strip()
@@ -656,6 +684,10 @@ def compile_storyboard(
             job["prompt_end_frame"] = end_prompt
         if metaso_roles:
             job["image_roles"] = metaso_roles
+        if speaker:
+            job["speaker"] = speaker
+        if silent_on_screen:
+            job["silent_on_screen"] = silent_on_screen
         if audio_rel:
             job["audio"] = audio_rel
         job["seconds"] = float(seconds)
@@ -664,8 +696,29 @@ def compile_storyboard(
         jobs.append(job)
 
     _enforce_scene_outfits(shots)
-    if lip_sync > 2:
-        raise StoryboardError(f"正脸开口镜最多 2 个，当前 {lip_sync} 个")
+    if lip_sync > 4:
+        raise StoryboardError(f"正脸开口镜最多 4 个，当前 {lip_sync} 个")
+    if hint_prompts:
+        total_sec = sum(durations)
+        total_cuts = sum(len(seg["shots"]) for seg in segments)
+        if total_sec >= 45.0 and total_cuts > 0 and (total_sec / total_cuts) > 3.2:
+            print(
+                f"提示：当前总时长 {total_sec:.1f}s、共 {total_cuts} 刀（平均 {total_sec / total_cuts:.2f}s/刀 > 3.2s），"
+                "建议在画外音或反应段拆出更多 cuts 保持动感",
+                file=sys.stderr,
+            )
+        missing_fx = [
+            f"第 {idx} 段({seg['stage']})"
+            for idx, seg in enumerate(segments, 1)
+            if seg["stage"] in {"choice", "be", "be1", "be2"}
+            and not seg.get("effects")
+            and seg.get("music_drop") is None
+        ]
+        if missing_fx:
+            print(
+                f"提示：{'、'.join(missing_fx)} 未配置 effects 或 music_drop，建议绑定音效或配乐骤停增强冲击",
+                file=sys.stderr,
+            )
     if len(durations) >= 6 and len({round(item, 3) for item in durations}) == 1:
         raise StoryboardError("全片镜长完全相同，禁止 8×5 秒机械均分")
     if missing_refs:
@@ -751,6 +804,11 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
         "3. 因果咬合：结尾人物凭什么接得上前面的选择。只报名字、不给动机，不算埋上。",
         "4. 去说明书腔：有没有「他的××叫某某」这种给观众上课的台词。",
         "5. 语速时长匹配：用每段秒数对字幕字数，字少会不会说完发呆，字多会不会念不完。口型镜还要能看清脸和嘴。",
+        "",
+        "三问因果自测（看完全文后用一句话作答，任一答不上来即阻断）：",
+        "- Q1：谁想要什么、眼前卡在什么死局？",
+        "- Q2：关键抉择选错后，是哪一个具体道具或动作直接引发了翻车？",
+        "- Q3：坏结局停住时，观众有没有一眼看清为什么憋屈、以及换另一条路能怎么翻盘？",
         "",
     ]
     cursor = 0.0

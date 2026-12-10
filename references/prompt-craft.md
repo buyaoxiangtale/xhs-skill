@@ -31,7 +31,7 @@ Even soft light, plain light-gray background, no text.
 
 ### 场景空镜 `bg_<scene>.png`
 
-给出时间、主光位置和方向、冷暖关系、机位与焦段、空间前中后层和固定陈设。有人与道具的后续镜头会沿用这些位置。
+给出时间、主光位置和方向、冷暖关系、机位与焦段、空间前中后层和固定陈设（**从左到右按空间顺序点名家具与窗门位置**，供正反打镜头锁定轴线）。有人与道具的后续镜头会沿用这些方向光与位置，避免人脸「贴纸平光」。同一机位衍生优先用 `edit` 微调，反打机位单独出空镜并列出从左到右的陈设。
 
 ```text
 [Room and time of day], [camera height and lens framing].
@@ -77,3 +77,16 @@ hair and outfit as [reference]. Only update the end-of-action state:
 | 秘塔 H3 `video` | `图片1`、`图片2` | 起始图、`video_refs` 各图、终点图，跳过省略的输入 |
 
 首帧和 `video_refs` 同时存在时，`video_refs[0]` 是图片2。编译输出的 `media_jobs.json` 中，逐镜 `image_roles` 给出数字、实际上传角色和路径。编译检查越界图号，验收人仍需对比每张图的内容与提示词指派的职责。秘塔中文镜头配合道具的 `appearance_zh`，英文生图和 ComfyUI 英文视频使用 `appearance`。
+
+## 秘塔 MiniMax-H3 原生方言与动作节奏
+
+`scripts/metaso_h3.py` 会按镜头模式自动包装 H3 原生方言，并在末尾强制追加 `non_diegetic_music: N/A`（防止视频模型自配 BGM 与剪辑音轨打架）：
+
+- **首帧 / 首尾帧静音模式（3 段式）**：`integrated_multimodal_description`、`overall_soundscape`、`non_diegetic_music: N/A`。
+- **多图参考 / 音频对口型模式（6 段式）**：`subject_definitions`（把 `speaker` 绑定为 `<Subject 1>`，把 `silent_on_screen` 角色锁定为 `lips remain closed`）、`summary`、`retention_analysis`、`detailed_description`（口型镜自动注入 `<d>[Chinese] ...</d>`）、`overall_soundscape`、`non_diegetic_music: N/A`。
+
+写单镜 `prompt_video` 时遵循三条动作铁律，彻底告别「静态呼吸 PPT」：
+
+1. **显式三拍秒数预算（3-Beat Timing）**：把 3–5 秒镜头拆成「起手 → 触发/施力 → 落定」三段（如 `0-1.0s ...；1.0-2.4s ...；2.4-3.6s ...`），每拍只放一个清晰动作。
+2. **四步接触因果（Contact Causality）**：凡涉及手与道具交互（签字、扣手机、推文件夹、递酒杯），必须写清 **靠近 → 触碰 → 施力 → 物体变化**，避免手悬空或物体瞬移。
+3. **H3 情绪反应配方**：无台词或听者反应镜，按 **触发事件 → 1 个精准情绪词 → 2 处可见破绽（眼神、指节、肩颈、呼吸）→ 1.5s 落定** 来写，并在 `silent_on_screen` 填上不说话的出镜角色名，锁死 `lips remain closed`。

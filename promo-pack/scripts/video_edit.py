@@ -421,22 +421,47 @@ def clip_audio_placements(shots, counts, fps):
     return placements
 
 
+def _voice_gain(mean_db: float, *, target_db: float = -16.0, max_delta_db: float = 8.0) -> float:
+    """Clamp per-line voice normalization gain to +/-max_delta_db around target_db."""
+    delta = max(-max_delta_db, min(max_delta_db, target_db - mean_db))
+    return round(10 ** (delta / 20.0), 4)
+
+
 def _music_gain_expr(plan: list[dict]) -> str:
-    """Piecewise bed gain on the global timeline. Later ranges win shared edges; drops mute 0.35s."""
+    """Piecewise bed gain on the global timeline with 20ms anti-click ramps around 0.35s drops."""
     expr = "0"
     for item in reversed(plan):
         start = item["start"]
         end = start + item["duration"]
         expr = f"if(between(t,{start:.3f},{end:.3f}),{item['gain']:.6f},{expr})"
+    ramp = 0.020
     for item in plan:
         drop = item["drop"]
         if drop is False:
             continue
-        drop_at = item["start"] + (0.0 if drop is True else float(drop))
-        drop_end = min(item["start"] + item["duration"], drop_at + 0.35)
+        seg_start = item["start"]
+        seg_end = seg_start + item["duration"]
+        drop_at = seg_start + (0.0 if drop is True else float(drop))
+        drop_end = min(seg_end, drop_at + 0.35)
         if drop_end <= drop_at:
             continue
-        expr = f"if(between(t,{drop_at:.3f},{drop_end:.3f}),0,{expr})"
+        in_start = max(seg_start, drop_at - ramp)
+        out_end = min(seg_end, drop_end + ramp)
+        base_expr = expr
+        drop_expr = f"if(between(t,{drop_at:.3f},{drop_end:.3f}),0,{base_expr})"
+        if drop_at > in_start + 1e-4:
+            span_in = drop_at - in_start
+            drop_expr = (
+                f"if(between(t,{in_start:.3f},{drop_at:.3f}),"
+                f"({base_expr})*(({drop_at:.3f}-t)/{span_in:.3f}),{drop_expr})"
+            )
+        if out_end > drop_end + 1e-4:
+            span_out = out_end - drop_end
+            drop_expr = (
+                f"if(between(t,{drop_end:.3f},{out_end:.3f}),"
+                f"({base_expr})*((t-{drop_end:.3f})/{span_out:.3f}),{drop_expr})"
+            )
+        expr = drop_expr
     return expr
 
 
@@ -475,8 +500,15 @@ def compose_audio(shots, counts, fps, music, tmp):
         spoken_levels = []
         if voice:
             args += ["-i", voice]
-            lanes.append("[1:a]")
-            spoken_levels.append(sfx.audio_loudness(voice)[1])
+            has_snd, mean_db = sfx.audio_loudness(voice)
+            if has_snd:
+                v_gain = _voice_gain(mean_db)
+                filters.append(f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={v_gain:.4f}[v1]")
+                lanes.append("[v1]")
+                spoken_levels.append(mean_db + 20.0 * math.log10(v_gain))
+            else:
+                lanes.append("[1:a]")
+                spoken_levels.append(mean_db)
         for piece in placements[i]:
             cut_dur = piece["dur"]
             fade_c = min(0.025, cut_dur / 4)
@@ -798,10 +830,15 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
 
     be_count = max(be_segments, be_stamps)
     video_ratio = round(video_cuts / total_cuts, 2) if total_cuts else 0.0
-    if total_sec > 60.0:
-        errors.append(f"story_be_cta 时长超限：当前 {total_sec:.1f}s，上限 60s。")
-    elif total_sec < 30.0 or total_sec > 55.0:
-        warnings.append(f"story_be_cta 当前总时长 {total_sec:.1f}s；建议控制在 35–55s 以兼顾完整故事与完播。")
+    avg_cut_seconds = round(total_sec / total_cuts, 2) if total_cuts else 0.0
+    if total_sec > 75.0:
+        errors.append(f"story_be_cta 时长超限：当前 {total_sec:.1f}s，上限 75s。")
+    elif total_sec < 35.0 or total_sec > 65.0:
+        warnings.append(f"story_be_cta 当前总时长 {total_sec:.1f}s；建议控制在 45–65s（紧凑版 35–45s）以兼顾完整故事与完播。")
+    if total_sec >= 45.0 and avg_cut_seconds > 3.2:
+        warnings.append(
+            f"平均切镜间隔 {avg_cut_seconds:.2f}s（共 {total_cuts} 刀，> 3.2s），45 秒以上成片建议切密反应镜或道具镜以保持动感。"
+        )
 
     if be_count < 1 or be_start is None:
         errors.append("story_be_cta 缺少坏结局段落（stage=be 或 cut.stamp）。")
@@ -834,6 +871,8 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
             "cta_start_seconds": round(cta_start, 2) if cta_start is not None else None,
             "rewrite_start_seconds": round(cta_start, 2) if cta_start is not None else None,
             "video_cut_ratio": video_ratio,
+            "total_cuts": total_cuts,
+            "avg_cut_seconds": avg_cut_seconds,
         },
     }
 

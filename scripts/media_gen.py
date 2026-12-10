@@ -1231,6 +1231,8 @@ def run_video(
     lip_sync: bool = True,
     generate_audio: bool = True,
     reference_images: list[Path] | None = None,
+    speaker: str = "",
+    silent_on_screen: list[str] | None = None,
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
     validate_seed(seed)
@@ -1249,7 +1251,7 @@ def run_video(
             sent, first_frame, audio, last_frame, resolution=resolution or settings.get("resolution", "480p"),
             seconds=seconds if seconds is not None else 5, ratio=settings.get("ratio", "9:16"), context_ir=context_ir,
             lip_sync=lip_sync, generate_audio=generate_audio, reference_images=reference_images,
-            chinese=chinese, dialogue=dialogue,
+            chinese=chinese, dialogue=dialogue, speaker=speaker, silent_on_screen=silent_on_screen,
         )
         res = _metaso_client(cfg).generate(request, dest, timeout=timeout)
         kind = "t2v"
@@ -1587,7 +1589,12 @@ def run_jobs(
         length = None
         video_options = {"resolution": resolution}
         if metaso:
-            video_options.update(lip_sync=lip_sync, generate_audio=bool(audio_path or row.get("clip_audio")))
+            video_options.update(
+                lip_sync=lip_sync,
+                generate_audio=bool(audio_path or row.get("clip_audio")),
+                speaker=str(row.get("speaker") or "").strip(),
+                silent_on_screen=row.get("silent_on_screen") or None,
+            )
         if shot in video_refs_by_shot:
             video_options["reference_images"] = video_refs_by_shot[shot]
         if raw_sec not in (None, ""):

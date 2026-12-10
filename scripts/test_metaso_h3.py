@@ -189,5 +189,47 @@ class MetasoH3Tests(unittest.TestCase):
                 mh.build_request("镜头。", image, None, image, reference_images=[image] * 8, **args)
 
 
+
+    def test_h3_native_three_part_and_six_part_dialect_with_speaker_and_silent_lock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            first = root / "first.png"
+            last = root / "last.png"
+            first.write_bytes(b"first")
+            last.write_bytes(b"last")
+            audio = root / "line.wav"
+            with wave.open(str(audio), "wb") as source:
+                source.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                source.writeframes(b"\0\0" * 24000)
+
+            # 3-part dialect for first+last frame silent mode
+            _b3, p3 = mh.build_request(
+                "0-1.5s 笔尖触纸，1.5-3.0s 划完收笔。", first, None, last,
+                resolution="480p", seconds=4, ratio="9:16", lip_sync=False,
+                silent_on_screen=["Evelyn"],
+            )
+            self.assertIn("integrated_multimodal_description:", p3)
+            self.assertIn("overall_soundscape:", p3)
+            self.assertIn("non_diegetic_music: N/A", p3)
+            self.assertIn("lips remain closed", p3)
+            self.assertNotIn("subject_definitions:", p3)
+
+            # 6-part dialect for full-reference audio lip-sync mode
+            _b6, p6 = mh.build_request(
+                "图片1参考男人，胸口以上近景。", first, audio, None,
+                resolution="480p", seconds=4, ratio="9:16", lip_sync=True,
+                dialogue="签字。", speaker="Adrian", silent_on_screen=["Evelyn"],
+            )
+            for section in (
+                "subject_definitions:", "summary:", "retention_analysis:",
+                "detailed_description:", "overall_soundscape:", "non_diegetic_music: N/A",
+            ):
+                self.assertIn(section, p6)
+            self.assertIn("<Subject 1>（Adrian，S1）", p6)
+            self.assertIn("<d>[Chinese] 签字。</d>", p6)
+            self.assertIn("Evelyn", p6)
+            self.assertIn("lips remain closed", p6)
+
+
 if __name__ == "__main__":
     unittest.main()

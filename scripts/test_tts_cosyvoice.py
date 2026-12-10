@@ -248,5 +248,24 @@ class TtsCosyVoiceTests(unittest.TestCase):
             self.assertTrue(any("中英混读" in w for w in report[0]["warnings"]))
 
 
+
+    def test_inspect_lines_warns_on_announcer_voice_and_missing_instruction(self):
+        wav = _wav_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets").mkdir()
+            (root / "assets" / "voice_v01.wav").write_bytes(wav)
+            data = {
+                "lang": "zh",
+                "cast": [{"id": "Host", "gender": "female", "voice_id": "longanfengyue_v3.1"}],
+                "shots": [{"id": "V1", "speaker": "Host", "subtitle": "签字。", "audio": "assets/voice_v01.wav"}],
+            }
+            report = tts.inspect_lines(data, root)
+            self.assertEqual(len(report), 1)
+            warnings = report[0]["warnings"]
+            self.assertTrue(any("播报" in w for w in warnings), warnings)
+            self.assertTrue(any("instruction" in w for w in warnings), warnings)
+
+
 if __name__ == "__main__":
     unittest.main()

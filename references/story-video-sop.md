@@ -2,7 +2,7 @@
 
 目标只有五个：画风不飘、人脸不换、动作不诡异、前后镜接得上、台词和字幕是同一句。
 
-结构仍是：完整故事 → 关键处故意选错 → 演完坏结局 → 结尾弹出 `if_line` 引导卡。推荐 35–55 秒，上限 60 秒。前 3 秒不出现 Logo 和产品名。
+结构仍是：完整故事 → 关键处故意选错 → 演完坏结局 → 结尾弹出 `if_line` 引导卡。推荐 45–65 秒（紧凑版 35–45 秒），上限 75 秒。前 3 秒不出现 Logo 和产品名。
 
 这份文档是全视频模式唯一的顺序总纲。其他入口只指向这里，不再另写一套流程。
 
@@ -12,6 +12,7 @@
 2. **剧本。** 台词、选项、印章、引导卡只写进 `storyboard.json`。下笔前先过第一节的写稿 5 条红线。每镜写 `on_screen`，只描述观众看见的人，例如「一位未报姓名的黑发西装男」。跑 `compile_storyboard.py`，编译通过后再往下。
    **改稿范围（盲测收敛护栏，第 2–3 步直到第 4 步用户明确点头）。** 每次迭代只允许修改 `storyboard.json`，然后重新运行 `compile_storyboard.py`。编译会自动更新同目录的 `video-edit.json`、`media_jobs.json`、`blind_review_timeline.md`。剧本未定稿前，严禁顺手修改 `post.json`、`作品理解稿.md` 或其他无关文件。
 3. **时间轴盲测。** 不看理解稿。只把编译出的 `blind_review_timeline.md` 交给隔离盲测。这份稿按时间列出每镜画面里是谁、字幕、选项、印章和引导卡，不含提示词和隐藏人设。盲测可以挑刺，但必须先分成阻断级和提醒级，再决定打不打回。
+   **三问因果自测（盲测必答，任一答不上来直接判定阻断）：** ① 谁想要什么、眼前卡在什么死局？② 选错后哪个具体道具/动作引发翻车？③ 坏结局停住时为什么憋屈、换另一条路能怎么翻盘？
    **阻断级（必须打回重改）：**
    1. 陌生人无法理解主线冲突或结局。
    2. 结尾人物彻底没有前文铺垫。只出现在选项按钮里不算铺垫。
@@ -22,6 +23,7 @@
 4. **用户审剧本。** 把当前 `blind_review_timeline.md` 给用户看；若还留着争议点或提醒级意见，一并列出。用户未明确点头前，禁止调用 `media_gen.py` 出任何定妆、首帧或视频。点头前的微调仍只改 `storyboard.json` 再编译。
 5. **配音、重编译，再过门禁生成。** 用户点头后分两段做。估算秒数不能拿去生视频。
    **5a（配音与重编译）。** 先跑 `tts_cosyvoice.py`，生成并试听验收所有对白 WAV。某一镜不满意时，用 `--shot V5` 只重配这一镜。全部通过后重新编译，把 `audio`、实测 `seconds` 与 `clip_seconds` 刷进 `media_jobs.json` 和 `video-edit.json`。参考素材已齐时，可同时加 `--check-refs`。
+   **5a.5（Animatic 节奏预演，零视频额度损耗）。** 配音重编译后，立刻跑 `promo_pack.py --workdir "作品目录" animatic`，用静图/定妆图 + 真实 WAV + 字幕 + 选项卡合成 `out/video/animatic.mp4`。先听全片节奏、停顿、切镜密度和因果是否顺畅，确认无硬伤再花额度跑 H3 视频。
    **5b（Gate A → 媒体生成）。** 按[出图与首尾帧规范](prompt-craft.md)准备人物和场景参考，素材齐备后用 `--check-refs` 编译。对照本镜实际素材过 Gate A，按镜头类型验收起始图、终点图或多图职责，再跑视频。秘塔分镜试跑用外置秘塔配置和 `--resolution 480p`。随后过 Gate B、Gate C。
 6. **用户审成片。** 用户看过完整成片并明确同意后，才进入发布。
 
@@ -83,7 +85,9 @@ python scripts/compile_storyboard.py --input "作品目录/storyboard.json" --ch
 
 ## 三、景别、口型和动作
 
-40 秒、8 镜里，正脸或近景开口最多 2 镜，只留给最重的两句。`lip_sync: true` 的构图见第一节红线第 4 条。其余镜头可以用以下景别。
+45–65 秒成片里，正脸或近景开口最多 **4 镜**（编译上限 4 镜），优先给到冲突转折与情绪爆点句。`lip_sync: true` 的构图见第一节红线第 4 条；**秘塔模式下，`close`/`closeup`/`medium` 带对白镜头必须设 `lip_sync: true`，除非是背影/侧影并显式标注 `mouth_visible: false`**，防止正脸露嘴却不张嘴的穿帮。双人同框时，把不说话的出镜角色写进 `silent_on_screen`，锁死 `lips remain closed`。
+
+其余画外音或反应镜头可以用以下景别（45 秒以上全片建议切镜密度 **≤ 3.2 秒/刀**，核心道具如手机亮屏、协议、戒指必须在画面中清晰可见；坏结局段优先用角色第一人称失落收尾，严禁播音员式旁白念稿）：
 
 - 3/4 侧脸中景
 - 过肩镜头：说话人的背或侧影，加上听的人的反应
@@ -125,7 +129,13 @@ python scripts/audit_audio.py --wav "作品目录/assets/voice_v01.wav" --expect
 python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso.json" run-jobs --jobs "作品目录/media_jobs.json" --resolution 480p
 ```
 
-对白里的英文名要先听一遍；中英混读发硬时，改成中文名或减少停顿标点。生成结果是 24000Hz、16-bit wav。角色戏不要用龙安风悦这类播报音色。
+对白里的英文名要先听一遍；中英混读发硬时，改成中文名或减少停顿标点。生成结果是 24000Hz、16-bit wav。
+
+- **音色白名单 / 黑名单**：角色剧情戏优先选表演型音色（如 `longanlingxin_v3.1`、`aliyun_vd_female_mature_gentle`、`aliyun_vd_male_young_cold_low` 等）并填写 `instruction`；禁用播报/新闻/客服/主持类音色（如 `longanfengyue_v3.1`），`tts_cosyvoice.py` 检视报告会自动标黄提醒。
+- **480p 试跑 → 1080p 成片升级**：先用 `--resolution 480p` 跑完全部镜头并过 Gate B；确认表演和口型全部通过后，再按需升级关键镜头或全片至 1080p：
+  ```powershell
+  python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso.json" run-jobs --jobs "作品目录/media_jobs.json" --resolution 1080p --overwrite
+  ```
 
 仍需要原声衔接时，`video-edit.json` 的段上可以写：
 

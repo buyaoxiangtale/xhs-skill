@@ -101,11 +101,145 @@ def _audio_input(path: Path, *, pad_short: bool) -> tuple[dict, float]:
     return {"type": "audio_url", "audio_url": {"url": url}, "role": "reference_audio"}, padded_frames / params.framerate
 
 
+def _format_h3_prompt(
+    prompt: str,
+    *,
+    has_audio: bool,
+    has_first: bool,
+    has_refs: bool,
+    use_chinese: bool,
+    lip_sync: bool,
+    dialogue: str,
+    speaker: str = "",
+    silent_on_screen: list[str] | None = None,
+) -> str:
+    """Wrap raw shot motion text in MiniMax-H3 native 3-part or 6-part dialect."""
+    body = prompt.strip()
+    if any(tag in body for tag in ("subject_definitions:", "integrated_multimodal_description:")):
+        return body
+
+    silent = [name.strip() for name in (silent_on_screen or []) if isinstance(name, str) and name.strip()]
+    spoken = dialogue.strip()
+    speaker_name = speaker.strip()
+
+    # Full-reference mode (audio and/or reference_images) -> 6-part H3 dialect
+    if has_audio or has_refs:
+        if use_chinese:
+            subj_parts = []
+            if speaker_name:
+                subj_parts.append(f"<Subject 1>（{speaker_name}，S1）对应图片1，保持五官、发型、服装与画风一致。")
+            elif has_first and not has_refs:
+                subj_parts.append("以图片1为角色、构图、场景和画风参考。")
+            else:
+                subj_parts.append("严格按提示词中图片1起顺序锁定各角色五官、服装与场景光影。")
+            if silent:
+                names = "、".join(silent)
+                subj_parts.append(f"出镜但不说话的角色（{names}）全程闭嘴（lips remain closed），仅做眼神与微表情反应。")
+
+            summary_parts = []
+            if has_audio:
+                summary_parts.append("完整沿用音频1（<Audio 1>）为唯一人声音轨，保留词句、停顿和时间轴。")
+                if lip_sync:
+                    summary_parts.append("角色逐字跟随原音频对口型，对白结束后保持安静，画面不出现文字。")
+                else:
+                    summary_parts.append("音频1是画外音。人物只做无声反应，嘴部保持静止（lips remain closed），画面不出现文字。")
+            else:
+                summary_parts.append("无对白画面表演，全程保持人物闭嘴（lips remain closed），画面不出现文字。")
+
+            detail_parts = []
+            if has_audio and spoken:
+                role = "对白" if lip_sync else "画外音"
+                transcript = f"音频1的{role}原文是『{spoken}』。"
+                if transcript not in body:
+                    detail_parts.append(transcript)
+                if lip_sync:
+                    who = f"<Subject 1>（{speaker_name}，S1）" if speaker_name else "<Subject 1>"
+                    detail_parts.append(f"{who}张嘴说：<d>[Chinese] {spoken}</d>")
+            detail_parts.append(body)
+
+            soundscape = (
+                "清晰呈现音频1原声与微弱室内环境底噪，匹配动作产生自然衣料或道具接触声。"
+                if has_audio else "微弱自然环境底噪与细微动作接触声，无任何说话人声。"
+            )
+            return "\n".join([
+                f"subject_definitions: {' '.join(subj_parts)}",
+                f"summary: {' '.join(summary_parts)}",
+                "retention_analysis: 锁定角色脸部比例、发型、服装与道具外观不漂移；画面不出现文字、字幕或水印。",
+                "detailed_description: " + "\n".join(detail_parts),
+                f"overall_soundscape: {soundscape}",
+                "non_diegetic_music: N/A",
+            ])
+
+        subj_parts = []
+        if speaker_name:
+            subj_parts.append(
+                f"<Subject 1> ({speaker_name}, S1) matches <Picture 1> for identity, hair, outfit, and style."
+            )
+        elif has_first and not has_refs:
+            subj_parts.append("Use <Picture 1> for identity, composition, setting, and style.")
+        else:
+            subj_parts.append("Follow <Picture 1> and subsequent references strictly for identity, outfit, and setting.")
+        if silent:
+            subj_parts.append(
+                f"Silent on-screen characters ({', '.join(silent)}) keep lips remain closed and react only with eyes and posture."
+            )
+
+        summary_parts = []
+        if has_audio:
+            summary_parts.append("Use <Audio 1> as the only voice track and preserve its words, pauses, and timing.")
+            if lip_sync:
+                summary_parts.append("Match the mouth to the spoken line and hold it still after the line ends. No on-screen text.")
+            else:
+                summary_parts.append("Use the line as voiceover. Keep the character's mouth still (lips remain closed). No on-screen text.")
+        else:
+            summary_parts.append("Silent visual action only; lips remain closed. No on-screen text.")
+
+        detail_parts = []
+        if has_audio and spoken:
+            role = "dialogue" if lip_sync else "voiceover"
+            transcript = f'The {role} is “{spoken}”.'
+            if transcript not in body:
+                detail_parts.append(transcript)
+            if lip_sync:
+                who = f"<Subject 1> ({speaker_name}, S1)" if speaker_name else "<Subject 1>"
+                detail_parts.append(f"{who} opens mouth and says: <d>[English] {spoken}</d>")
+        detail_parts.append(body)
+
+        soundscape = (
+            "Preserve <Audio 1> cleanly with subtle room tone and natural foley matching physical contact."
+            if has_audio else "Subtle ambient room tone and natural foley matching physical contact; no speech."
+        )
+        return "\n".join([
+            f"subject_definitions: {' '.join(subj_parts)}",
+            f"summary: {' '.join(summary_parts)}",
+            "retention_analysis: Preserve facial proportions, hair, outfit, lighting, and props; no on-screen text or watermarks.",
+            "detailed_description: " + "\n".join(detail_parts),
+            f"overall_soundscape: {soundscape}",
+            "non_diegetic_music: N/A",
+        ])
+
+    # First-frame / first-last-frame / t2v mode -> 3-part H3 dialect
+    if use_chinese:
+        silent_note = f"（出镜角色{'、'.join(silent)}全程闭嘴，lips remain closed。）" if silent else ""
+        return "\n".join([
+            f"integrated_multimodal_description: {body}{silent_note}",
+            "overall_soundscape: 自然环境底噪与细微动作接触声，无人声对白。",
+            "non_diegetic_music: N/A",
+        ])
+    silent_note = f" ({', '.join(silent)}: lips remain closed.)" if silent else ""
+    return "\n".join([
+        f"integrated_multimodal_description: {body}{silent_note}",
+        "overall_soundscape: Subtle ambient room tone and natural foley; no spoken dialogue.",
+        "non_diegetic_music: N/A",
+    ])
+
+
 def build_request(prompt: str, image: Path | None, audio: Path | None, last_frame: Path | None,
                   *, resolution: str, seconds: float, ratio: str, context_ir: bool = True,
                   lip_sync: bool = True, generate_audio: bool = True,
                   reference_images: list[Path] | None = None,
-                  chinese: bool | None = None, dialogue: str = "") -> tuple[dict, str]:
+                  chinese: bool | None = None, dialogue: str = "",
+                  speaker: str = "", silent_on_screen: list[str] | None = None) -> tuple[dict, str]:
     if resolution not in RESOLUTIONS:
         raise MetasoError(f"秘塔分辨率须为 {', '.join(RESOLUTIONS)} 之一")
     if ratio not in {"9:16", "16:9", "21:9", "4:3", "1:1", "3:4", "adaptive"}:
@@ -121,28 +255,18 @@ def build_request(prompt: str, image: Path | None, audio: Path | None, last_fram
     if audio:
         audio_item, upload_seconds = _audio_input(audio, pad_short=lip_sync)
         seconds = max(seconds, upload_seconds)
-        use_chinese = is_chinese_prompt(prompt) if chinese is None else chinese
-        if use_chinese:
-            image_direction = "以图片1为角色、构图、场景和画风参考。" if image and not refs else ""
-            performance = (
-                "角色逐字跟随原音频对口型，对白结束后保持安静，画面不出现文字。"
-                if lip_sync else "音频1是画外音。人物只做无声反应，嘴部保持静止，画面不出现文字。"
-            )
-            direction = "完整沿用音频1（<Audio 1>）为唯一人声音轨，保留词句、停顿和时间轴。"
-        else:
-            image_direction = "Use <Picture 1> for identity, composition, setting, and style. " if image and not refs else ""
-            performance = (
-                "Match the mouth to the spoken line and hold it still after the line ends. No on-screen text."
-                if lip_sync else "Use the line as voiceover. Keep the character's mouth still. No on-screen text."
-            )
-            direction = "Use <Audio 1> as the only voice track and preserve its words, pauses, and timing. "
-        spoken = dialogue.strip()
-        if spoken:
-            role = ("对白" if lip_sync else "画外音") if use_chinese else ("dialogue" if lip_sync else "voiceover")
-            transcript = f"音频1的{role}原文是『{spoken}』。" if use_chinese else f'The {role} is “{spoken}”.'
-            if transcript not in prompt:
-                prompt = transcript + "\n" + prompt
-        prompt = image_direction + direction + performance + "\n" + prompt
+    use_chinese = is_chinese_prompt(prompt) if chinese is None else chinese
+    prompt = _format_h3_prompt(
+        prompt,
+        has_audio=audio is not None,
+        has_first=image is not None,
+        has_refs=bool(refs),
+        use_chinese=use_chinese,
+        lip_sync=lip_sync,
+        dialogue=dialogue,
+        speaker=speaker,
+        silent_on_screen=silent_on_screen,
+    )
     duration = max(4, math.ceil(seconds))
     if duration > (15 if resolution == "2K" else 30):
         raise MetasoError(f"秘塔 H3 {resolution} 不支持 {duration} 秒输出")

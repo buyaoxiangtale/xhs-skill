@@ -398,3 +398,59 @@ class VideoEditTests(unittest.TestCase):
         self.assertAlmostEqual(sfx.audio_duration(str(extracted)), sfx.audio_duration(str(track)), delta=0.08)
         self.assertTrue(sfx.audio_loudness(str(track))[0])
 
+    def test_voice_gain_music_drop_ramp_75s_cap_and_animatic_fallback(self):
+        from promo_pack import build_animatic_edit
+        from video_edit import _music_gain_expr, _voice_gain
+
+        # Voice gain clamps to +/-8 dB around -16 dB
+        self.assertAlmostEqual(_voice_gain(-16.0), 1.0, places=3)
+        self.assertGreater(_voice_gain(-24.0), 2.4)
+        self.assertAlmostEqual(_voice_gain(-40.0), _voice_gain(-24.0), places=3)
+        self.assertLess(_voice_gain(-8.0), 0.45)
+
+        # Music drop expression includes 20ms linear ramp around 0.35s drop
+        expr = _music_gain_expr([{"start": 0.0, "duration": 5.0, "gain": 0.5, "drop": 2.0}])
+        self.assertIn("between(t,1.980,2.000)", expr)
+        self.assertIn("between(t,2.000,2.350),0", expr)
+        self.assertIn("between(t,2.350,2.370)", expr)
+
+        # 64s story_be_cta passes under 75s cap and flags slow cut density (>3.2s/cut)
+        long_segs = [
+            {"stage": "story", "cuts": [{"at": 0.0, "video": "a.mp4"}]},
+            {"stage": "choice", "cuts": [
+                {"at": 0.0, "video": "a.mp4", "choice_overlay": {"prompt": "选", "options": ["A", "B"], "selected": None}},
+                {"at": 0.5, "video": "a.mp4", "choice_overlay": {"prompt": "选", "options": ["A", "B"], "selected": 0}},
+            ]},
+            {"stage": "be", "cuts": [{"at": 0.0, "video": "a.mp4", "stamp": {"badge": "BAD END", "title": "输了"}}]},
+            {"stage": "cta", "cuts": [{"at": 0.0, "video": "a.mp4", "cta_card": {"title": "改写"}}]},
+        ]
+        # 24 + 12 + 16 + 12 = 64s across 5 cuts => 12.8s/cut (>3.2s warning, still ok under 75s)
+        rep = validate_double_be_sop(long_segs, [720, 360, 480, 360], 30, sop_mode="story_be_cta")
+        self.assertTrue(rep["ok"], rep["errors"])
+        self.assertEqual(rep["metrics"]["total_cuts"], 5)
+        self.assertGreater(rep["metrics"]["avg_cut_seconds"], 3.2)
+        self.assertTrue(any("平均切镜间隔" in w for w in rep["warnings"]), rep["warnings"])
+
+        # 76s exceeds hard cap
+        rep_over = validate_double_be_sop(long_segs, [900, 480, 540, 360], 30, sop_mode="story_be_cta")
+        self.assertFalse(rep_over["ok"])
+        self.assertTrue(any("上限 75s" in e for e in rep_over["errors"]), rep_over["errors"])
+
+        # Animatic fallback replaces missing clip_01.mp4 with frame_01.png and missing clip_02.mp4 with placeholder
+        assets = self.dir / "assets"
+        assets.mkdir(exist_ok=True)
+        frame1 = assets / "frame_01.png"
+        Image.new("RGB", (40, 80), "green").save(frame1)
+        edit_raw = {
+            "segments": [
+                {"purpose": "有首帧", "seconds": 2.0, "shots": [{"at": 0, "video": "assets/clip_01.mp4", "clip_audio": True}]},
+                {"purpose": "无首帧", "seconds": 2.0, "shots": [{"at": 0, "video": "assets/clip_02.mp4"}]},
+            ]
+        }
+        anim = build_animatic_edit(self.dir, edit_raw, None, self.dir, w=120, h=200, fp="")
+        c1 = anim["segments"][0]["shots"][0]
+        c2 = anim["segments"][1]["shots"][0]
+        self.assertNotIn("video", c1)
+        self.assertFalse(c1["clip_audio"])
+        self.assertEqual(Path(c1["image"]).resolve(), frame1.resolve())
+        self.assertTrue(Path(c2["image"]).is_file())
