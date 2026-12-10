@@ -171,6 +171,9 @@ def _cast_ids(data: dict) -> set[str] | None:
         voice = str(row.get("voice_id") or "").strip()
         if not name or not voice:
             raise StoryboardError("cast 每一项都要有 id 和 voice_id")
+        gender = str(row.get("gender") or "").strip().lower()
+        if gender and gender not in {"female", "male"}:
+            raise StoryboardError(f"cast.{name}.gender 只能是 female 或 male")
         names.append(name)
     return set(names)
 
@@ -527,6 +530,9 @@ def compile_storyboard(
             job["video_seed"] = video_seed
         if end_frame:
             job["end_frame"] = end_frame
+        if audio_rel:
+            job["audio"] = audio_rel
+        job["seconds"] = float(seconds)
         jobs.append(job)
 
     _enforce_scene_outfits(shots)

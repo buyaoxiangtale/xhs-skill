@@ -179,5 +179,43 @@ class TtsCosyVoiceTests(unittest.TestCase):
             self.assertEqual(audit_audio.audit_wav(str(path), expect_speech=True), [])
 
 
+
+    def test_gender_lock_per_shot_instruction_and_no_pitch(self):
+        wav = _wav_bytes()
+        seen = []
+
+        def opener(request, timeout=0):
+            seen.append(request)
+            if request.full_url.endswith("/audio.wav"):
+                return _Response(wav)
+            return _Response(json.dumps({"output": {"audio": {"url": "https://cdn.example/audio.wav"}}}).encode("utf-8"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Gender mismatch must fail fast
+            bad = {
+                "cast": [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_male_young_cold_low"}],
+                "shots": [{"id": "V1", "speaker": "Evelyn", "subtitle": "好。"}],
+            }
+            with self.assertRaisesRegex(tts.TtsError, "禁止跨性别错配"):
+                tts.assign_lines(bad, root, key="secret-key", rate=None, sample_rate=24000, model="", overwrite=True, opener=opener)
+
+            # 2) Per-shot instruction overrides cast instruction, no pitch sent, no model prefix leaked
+            good = {
+                "cast": [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_female_mature_cold", "instruction": "默认冷静。"}],
+                "shots": [
+                    {"id": "V1", "speaker": "Evelyn", "subtitle": "好。", "instruction": "压低声音，像在耳边悄悄说。"},
+                    {"id": "V2", "speaker": "Evelyn", "subtitle": "行。"},
+                ],
+            }
+            tts.assign_lines(good, root, key="secret-key", rate=None, sample_rate=24000, model="", overwrite=True, opener=opener)
+            req1 = json.loads(seen[0].data.decode("utf-8"))["input"]
+            req2 = json.loads(seen[2].data.decode("utf-8"))["input"]
+            self.assertEqual(req1["instruction"], "压低声音，像在耳边悄悄说。")
+            self.assertEqual(req2["instruction"], "默认冷静。")
+            self.assertNotIn("pitch", req1)
+            self.assertNotIn("Qwen-Audio", tts.performance(tts.voice_catalog()["aliyun_vd_female_mature_cold"]))
+
+
 if __name__ == "__main__":
     unittest.main()

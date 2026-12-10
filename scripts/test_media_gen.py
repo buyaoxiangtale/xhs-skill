@@ -470,5 +470,25 @@ class MediaGenTests(unittest.TestCase):
             self.assertIn("未配置 last_frame_node", str(result))
 
 
+
+    def test_patch_video_workflow_audio_node(self):
+        raw_wf = {
+            "5": {"class_type": "VideoNode", "inputs": {"prompt": ""}},
+            "14": {"class_type": "SaveVideo", "inputs": {"filename_prefix": "old"}},
+        }
+        with self.assertRaisesRegex(mg.MediaGenError, "audio_node"):
+            mg.patch_video_workflow(
+                raw_wf, prompt="test", width=768, height=1344, length=124,
+                prefix="cg/gen", spec={}, audio_name="voice_v01.wav",
+            )
+        patched = mg.patch_video_workflow(
+            raw_wf, prompt="test", width=768, height=1344, length=124,
+            prefix="cg/gen", spec={"audio_node": "18", "audio_field": "audio"},
+            audio_name="voice_v01.wav",
+        )["prompt"]
+        self.assertEqual(patched["18"], {"class_type": "LoadAudio", "inputs": {"audio": "voice_v01.wav"}})
+        self.assertEqual(patched["5"]["inputs"]["audio"], ["18", 0])
+
+
 if __name__ == "__main__":
     unittest.main()

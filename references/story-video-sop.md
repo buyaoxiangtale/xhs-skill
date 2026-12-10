@@ -107,7 +107,7 @@ python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail -
 
 视频素材默认 `clip_audio: false`，模型只出画面。台词先按 `cast` 里的固定 `voice_id` 生成 16-bit wav，镜头写上 `audio`，编译会把这条路径写进剪辑稿，并按去掉首尾死静音后的实测时长再加 0.15 秒回填 `seconds`。没有台词的镜头不要填 `audio`。同一段视频上的后一刀按倍速承接上一刀用掉的素材，不要手写 `start`。倍速后的入点加本刀时长如果超出原素材，剪辑直接报错，避免尾部冻帧。音效绑 `on_choice_select` 或 `on_stamp_enter`，不要手算秒数。配乐是全片一条连续 BGM，人声用侧链压低。`music_drop` 可以写 `true`（段首骤停）、一个秒数，或 `on_choice_select` / `on_stamp_enter`，音乐在那个时刻停 0.35 秒。`camera` 可以写 `punch_in`，`speed` 可以写 1.25–1.35，转场可以写 `flash_black` 或 `whip_pan`。
 
-配音用阿里云 Qwen-Audio 3.1。86 个音色在 `references/qwen_tts_voices.json`，`cast.voice_id` 填 `profile_id` 或音色 ID。声音设计音色走 `qwen-audio-3.1-tts-plus`，系统精品音色走 `qwen-audio-3.1-tts-flash`，四个旗舰音色默认走 plus，也可以改成 flash。合成会带上这个音色的语气说明，避免播音腔；角色上的 `instruction` 可以覆盖。省略 `--rate` 时用语速表里的 speed。密钥只放环境变量 `DASHSCOPE_API_KEY`。工作区接口再加 `DASHSCOPE_WORKSPACE_ID`。不要把密钥写进仓库或作品目录。
+配音用阿里云 Qwen-Audio 3.1。86 个音色在 `references/qwen_tts_voices.json`，`cast` 里的每个角色必须声明 `gender`（`female` / `male`）并匹配 `voice_id` 对应音色的性别，编译与合成都会硬拦截性别错配。声音设计音色走 `qwen-audio-3.1-tts-plus`，系统精品音色走 `qwen-audio-3.1-tts-flash`，四个旗舰音色默认走 plus，也可以改成 flash。合成只传正向表演指令（支持 `cast.instruction` 与单镜 `shot.instruction` 逐句覆盖，不再带模型名或默认变调 `pitch`）。省略 `--rate` 时用语速表里的 speed。先生成并试听验收所有对白 wav，再编译 `storyboard.json` 把 `audio` 与实测时长透传进 `media_jobs.json`；当视频工作流配置了 `audio_node` 时，`media_gen.py video --audio` / `run-jobs` 会把首帧图与已验收 wav 一起送入音频驱动视频生成，最终成片仍保留原始高保真 wav 音轨。密钥只放环境变量 `DASHSCOPE_API_KEY`。工作区接口再加 `DASHSCOPE_WORKSPACE_ID`。不要把密钥写进仓库或作品目录。
 
 ```powershell
 python scripts/tts_cosyvoice.py --input "作品目录/storyboard.json"

@@ -13,6 +13,7 @@ import argparse
 import array
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import wave
@@ -30,11 +31,11 @@ PLUS_MODEL = "qwen-audio-3.1-tts-plus"
 FLASH_MODEL = "qwen-audio-3.1-tts-flash"
 _CATALOG: dict[str, dict] | None = None
 _EMOTION = {
-    "calm": "语气有起伏，不要播音腔。",
-    "happy": "带一点笑意，不要播音腔。",
-    "angry": "压着火气说，不要喊，也不要播音腔。",
-    "excited": "语气往前送，不要播音腔。",
-    "sad": "声音放轻，带着委屈，不要播音腔。",
+    "calm": "用中文自然口语表达，语气克制有层次，像在私下对话。",
+    "happy": "用中文自然口语表达，嘴角带一点笑意，轻松鲜活。",
+    "angry": "用中文自然口语表达，压低声线、字字带冷意和锋芒。",
+    "excited": "用中文自然口语表达，语速紧凑、情绪往前送。",
+    "sad": "用中文自然口语表达，声音放轻带一点疲惫与哽咽感。",
 }
 
 
@@ -123,17 +124,18 @@ def resolve_voice(voice: str, explicit: str | None = None) -> tuple[str, str, di
 
 
 def performance(profile: dict | None, override: str | None = None) -> str:
-    """Ask the model to act the line instead of reading it like a broadcast."""
+    """Build a positive acting direction without leaking model names."""
     text = str(override or "").strip()
     if text:
-        return text
+        return text[:120]
     if not profile:
         return ""
     description = str(profile.get("description") or "")
     if "——" in description:
         description = description.split("——", 1)[1]
-    description = description.strip("。 ")
-    emotion = _EMOTION.get(str(profile.get("emotion") or ""), "不要播音腔。")
+    description = re.sub(r"Qwen-Audio-[0-9.]+\s*(?:flash|plus)?\s*", "", description, flags=re.IGNORECASE)
+    description = description.strip("。 ，,")
+    emotion = _EMOTION.get(str(profile.get("emotion") or ""), "用中文自然口语表达，语气克制有层次。")
     spoken = f"{description}。{emotion}" if description else emotion
     return spoken[:120]
 
@@ -187,9 +189,11 @@ def synthesize(text: str, voice: str, *, key: str, rate: float = 1.0, sample_rat
     return tighten_wav(data)
 
 
-def tighten_wav(data: bytes, *, gap: float = 0.32, threshold: int = 400, lead: float = 0.04, tail: float = 0.12) -> bytes:
-    """Drop the model's dead air. Keep a short breath so the line does not click or hard-cut."""
+def tighten_wav(data: bytes, *, gap: float = 0.34, max_gap: float = 0.48, threshold: int = 180,
+                lead: float = 0.04, tail: float = 0.12) -> bytes:
+    """Trim leading/trailing dead air and smoothly cap abnormal pauses with 20ms RMS + crossfade."""
     import io
+    import math
     source = io.BytesIO(data)
     with wave.open(source, "rb") as handle:
         rate = handle.getframerate()
@@ -202,39 +206,82 @@ def tighten_wav(data: bytes, *, gap: float = 0.32, threshold: int = 400, lead: f
     usable = raw[: len(raw) - (len(raw) % (2 * channels))]
     samples.frombytes(usable)
     frames = len(samples) // channels
-    loud = [
-        max(abs(int(samples[index * channels + channel])) for channel in range(channels)) >= threshold
-        for index in range(frames)
-    ]
-    if not any(loud):
+    if frames == 0:
         return data
-    first = loud.index(True)
-    last = len(loud) - 1 - loud[::-1].index(True)
-    start = max(0, first - int(rate * lead))
-    end = min(frames, last + 1 + int(rate * tail))
-    gap_keep = max(1, int(rate * gap))
-    tightened = array.array("h")
-    index = start
-    while index < end:
-        if loud[index]:
-            base = index * channels
-            tightened.extend(samples[base:base + channels])
-            index += 1
+    win = max(1, int(rate * 0.02))
+    loud_win = []
+    for start_f in range(0, frames, win):
+        end_f = min(frames, start_f + win)
+        sq = 0
+        count = (end_f - start_f) * channels
+        for idx in range(start_f * channels, end_f * channels):
+            v = int(samples[idx])
+            sq += v * v
+        rms = math.sqrt(sq / max(1, count))
+        loud_win.append(rms >= threshold)
+    if not any(loud_win):
+        return data
+    first_w = loud_win.index(True)
+    last_w = len(loud_win) - 1 - loud_win[::-1].index(True)
+    start = max(0, first_w * win - int(rate * lead))
+    end = min(frames, (last_w + 1) * win + int(rate * tail))
+    max_gap_wins = max(1, int(max_gap / 0.02))
+    keep_gap_wins = max(1, int(gap / 0.02))
+    xfade = max(1, int(rate * 0.015))
+    chunks: list[tuple[int, int]] = []
+    w = first_w
+    seg_start = start
+    while w <= last_w:
+        if loud_win[w]:
+            w += 1
             continue
-        run_end = index
-        while run_end < end and not loud[run_end]:
+        run_end = w
+        while run_end <= last_w and not loud_win[run_end]:
             run_end += 1
-        keep = min(run_end - index, gap_keep)
-        for cursor in range(index, index + keep):
-            base = cursor * channels
-            tightened.extend(samples[base:base + channels])
-        index = run_end
+        if run_end - w > max_gap_wins:
+            half_keep = max(1, keep_gap_wins // 2)
+            cut_left = min(end, (w + half_keep) * win)
+            cut_right = max(cut_left, (run_end - (keep_gap_wins - half_keep)) * win)
+            chunks.append((seg_start, cut_left))
+            seg_start = cut_right
+        w = run_end
+    chunks.append((seg_start, end))
+
+    out = array.array("h")
+    for ci, (a, b) in enumerate(chunks):
+        piece = array.array("h", samples[a * channels:b * channels])
+        pf = len(piece) // channels
+        if ci == 0:
+            edge = min(xfade, pf)
+            for fi in range(edge):
+                gain = fi / max(1, edge)
+                for ch in range(channels):
+                    piece[fi * channels + ch] = int(round(piece[fi * channels + ch] * gain))
+        if ci == len(chunks) - 1:
+            edge = min(xfade, pf)
+            for fi in range(edge):
+                gain = (edge - 1 - fi) / max(1, edge)
+                pos = (pf - edge + fi) * channels
+                for ch in range(channels):
+                    piece[pos + ch] = int(round(piece[pos + ch] * gain))
+        if ci > 0 and len(out) // channels >= xfade and pf >= xfade:
+            out_tail_start = (len(out) // channels - xfade) * channels
+            for fi in range(xfade):
+                t = fi / max(1, xfade)
+                for ch in range(channels):
+                    prev_s = out[out_tail_start + fi * channels + ch]
+                    next_s = piece[fi * channels + ch]
+                    blended = int(round(prev_s * (1.0 - t) + next_s * t))
+                    out[out_tail_start + fi * channels + ch] = max(-32768, min(32767, blended))
+            out.extend(piece[xfade * channels:])
+        else:
+            out.extend(piece)
     target = io.BytesIO()
     with wave.open(target, "wb") as handle:
         handle.setnchannels(channels)
         handle.setsampwidth(2)
         handle.setframerate(rate)
-        handle.writeframes(tightened.tobytes())
+        handle.writeframes(out.tobytes())
     return target.getvalue()
 
 
@@ -242,8 +289,12 @@ def _cast(data: dict) -> dict[str, dict[str, str]]:
     found = {}
     for row in data.get("cast") or []:
         if isinstance(row, dict) and str(row.get("id") or "").strip() and str(row.get("voice_id") or "").strip():
+            gender = str(row.get("gender") or "").strip().lower()
+            if gender and gender not in {"female", "male"}:
+                raise TtsError(f"{row['id']} 的 gender 只能是 female 或 male，实际为 {gender}")
             found[str(row["id"]).strip()] = {
                 "voice_id": str(row["voice_id"]).strip(),
+                "gender": gender,
                 "model": str(row.get("model") or "").strip(),
                 "instruction": str(row.get("instruction") or "").strip(),
                 "rate": row.get("rate"),
@@ -271,25 +322,28 @@ def assign_lines(data: dict, root: Path, *, key: str, rate: float | None, sample
         if "<" in voice or ">" in voice:
             raise TtsError(f"{speaker} 的 voice_id 还是占位符，换成阿里云音色 ID 后再生成")
         voice_id, chosen, profile = resolve_voice(voice, row["model"] or model)
+        expected_gender = row.get("gender") or ""
+        actual_gender = str((profile or {}).get("gender") or "").strip().lower()
+        if expected_gender and actual_gender and expected_gender != actual_gender:
+            raise TtsError(
+                f"{speaker} 设定为 {expected_gender}，但音色 {voice_id} 是 {actual_gender}，禁止跨性别错配"
+            )
         line_rate = float(row["rate"]) if row.get("rate") not in (None, "") else rate
         if line_rate is None:
             line_rate = profile_rate(profile)
-        pitch = None
         volume = None
         if profile:
-            raw_pitch = float(profile.get("pitch") or 50)
-            if raw_pitch != 50:
-                pitch = round(raw_pitch / 50, 3)
             raw_volume = int(profile.get("volume") or 50)
             if raw_volume != 50:
                 volume = raw_volume
+        shot_instruction = str(shot.get("instruction") or "").strip() or row["instruction"]
         rel = voice_rel(str(shot.get("id") or "line"))
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         if overwrite or not target.is_file():
             data_bytes = synthesize(
                 line, voice_id, key=key, rate=line_rate, sample_rate=sample_rate, model=chosen,
-                instruction=performance(profile, row["instruction"]), pitch=pitch, volume=volume, opener=opener,
+                instruction=performance(profile, shot_instruction), pitch=None, volume=volume, opener=opener,
             )
             target.write_bytes(data_bytes)
             with wave.open(str(target), "rb") as handle:

@@ -274,6 +274,7 @@ def patch_video_workflow(
     spec: dict[str, Any],
     first_frame_name: str | None = None,
     last_frame_name: str | None = None,
+    audio_name: str | None = None,
     seed: int | None = None,
 ) -> dict[str, Any]:
     validate_multiple_of_32(width, "width")
@@ -302,6 +303,16 @@ def patch_video_workflow(
         lf_field = str(spec.get("last_frame_field", "last_frame"))
         wf[lf_node] = {"class_type": "LoadImage", "inputs": {"image": last_frame_name}}
         wf[p_node]["inputs"][lf_field] = [lf_node, 0]
+    if audio_name:
+        aud_node = spec.get("audio_node")
+        if not aud_node:
+            raise MediaGenError("当前视频工作流未配置 audio_node，无法使用 --audio")
+        aud_node = str(aud_node)
+        aud_field = str(spec.get("audio_field", "audio"))
+        aud_class = str(spec.get("audio_loader_class", "LoadAudio"))
+        aud_input_key = str(spec.get("audio_loader_field", "audio"))
+        wf[aud_node] = {"class_type": aud_class, "inputs": {aud_input_key: audio_name}}
+        wf[p_node]["inputs"][aud_field] = [aud_node, 0]
     wf[out_node]["inputs"]["filename_prefix"] = prefix
     _apply_seed(wf, spec, seed, "9", "noise_seed")
     return {"prompt": wf}
@@ -1098,6 +1109,7 @@ def run_video(
     timeout: int = 600,
     transport=None,
     last_frame: Path | None = None,
+    audio: Path | None = None,
     style_id: str | None = None,
     shot_id: str | None = None,
     dialogue: str = "",
@@ -1126,10 +1138,18 @@ def run_video(
         if not lf_path.is_file():
             raise MediaGenError(f"尾帧参考图不存在：{lf_path.name}")
         lf_name = tr.upload_image("video", lf_path)
+    audio_name = None
+    audio_path = None
+    if audio is not None:
+        audio_path = audio.resolve()
+        if not audio_path.is_file():
+            raise MediaGenError(f"驱动音频不存在：{audio_path.name}")
+        uploader = getattr(tr, "upload_audio", tr.upload_image)
+        audio_name = uploader("video", audio_path)
     wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/h3_t2v.json")))
     payload = patch_video_workflow(
         wf_raw, prompt=sent, width=w, height=h, length=frames, prefix=pfx, spec=spec,
-        first_frame_name=ff_name, last_frame_name=lf_name, seed=seed,
+        first_frame_name=ff_name, last_frame_name=lf_name, audio_name=audio_name, seed=seed,
     )
     pid = tr.submit_prompt("video", payload)
     fname, sub, ftype = _poll_until_ready(tr, "video", pid, media_kind="video", timeout=timeout, interval=5.0)
@@ -1140,7 +1160,7 @@ def run_video(
     }
     if seed is not None:
         res["seed"] = seed
-    ref_paths = [path for path in (first_frame.resolve() if first_frame else None, lf_path) if path is not None]
+    ref_paths = [path for path in (first_frame.resolve() if first_frame else None, lf_path, audio_path) if path is not None]
     ledger = _record_generation(
         dest, cmd="video", prompt_sent=sent, provider="comfyui", model=str(res["model"]),
         refs=ref_paths, style_id=style_id, shot_id=shot_id, dialogue=dialogue, seed=seed,
@@ -1293,12 +1313,22 @@ def run_jobs(
                     raise MediaGenError(f"{shot} 的 end_frame 不存在：{last_frame.name}")
             else:
                 results.append({"shot_id": shot, "step": "end_frame", "status": "skipped", "reason": "未配置 last_frame_node"})
+        audio_rel = str(row.get("audio") or "").strip()
+        audio_path = None
+        if audio_rel:
+            spec = ((cfg.get("video") or {}).get("t2v") or {})
+            if spec.get("audio_node"):
+                audio_path = (root / audio_rel).resolve()
+                if not audio_path.is_file():
+                    raise MediaGenError(f"{shot} 的 audio 不存在：{audio_path.name}")
+            else:
+                results.append({"shot_id": shot, "step": "audio", "status": "skipped", "reason": "未配置 audio_node"})
         if video_out.exists() and not overwrite:
             results.append({"shot_id": shot, "step": "video", "status": "skipped", "output": str(video_out)})
             continue
         run_video(
             cfg, cfg_path, secrets, prompt=video_prompt, output=video_out, first_frame=first,
-            last_frame=last_frame, seed=video_seed,
+            last_frame=last_frame, audio=audio_path, seed=video_seed,
             style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
         )
         results.append({"shot_id": shot, "step": "video", "status": "ran", "output": str(video_out)})
@@ -1362,6 +1392,7 @@ def main(argv: list[str] | None = None) -> int:
     _generation_flags(p_vid, timeout=600)
     p_vid.add_argument("--first-frame", type=Path)
     p_vid.add_argument("--last-frame", type=Path)
+    p_vid.add_argument("--audio", type=Path, help="先生成并验收后的驱动人声 wav（需工作流配置 audio_node）")
     p_vid.add_argument("--preset", choices=["draft", "final"], default="final")
     p_vid.add_argument("--width", type=int)
     p_vid.add_argument("--height", type=int)
@@ -1442,7 +1473,7 @@ def main(argv: list[str] | None = None) -> int:
             res = run_video(
                 cfg, cfg_path, secrets,
                 prompt=prompt_text, output=args.output, first_frame=args.first_frame,
-                last_frame=args.last_frame, preset=args.preset,
+                last_frame=args.last_frame, audio=args.audio, preset=args.preset,
                 width=args.width, height=args.height, length=args.length,
                 prefix=args.prefix, seed=args.seed, overwrite=args.overwrite, timeout=args.timeout,
                 **job,

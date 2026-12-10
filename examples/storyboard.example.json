@@ -6,11 +6,23 @@
   "accent": "#d4b88c",
   "comment_seed": "如果是你，这一步会选哪个？",
   "cast": [
-    {"id": "Evelyn", "voice_id": "aliyun_vd_female_mature_cold", "instruction": "压着委屈说，不要播音腔。"},
-    {"id": "Adrian", "voice_id": "aliyun_vd_male_young_cold_low"}
+    {
+      "id": "Evelyn",
+      "voice_id": "aliyun_vd_female_mature_cold",
+      "instruction": "低声克制地说话，带一点委屈和停顿，像真人在安静房间里私下交谈。",
+      "gender": "female"
+    },
+    {
+      "id": "Adrian",
+      "voice_id": "aliyun_vd_male_young_cold_low",
+      "gender": "male"
+    }
   ],
   "props": [
-    {"id": "folder", "appearance": "one cream acquisition folder, no readable text"}
+    {
+      "id": "folder",
+      "appearance": "one cream acquisition folder, no readable text"
+    }
   ],
   "shots": [
     {
@@ -24,8 +36,13 @@
       "speaker": "",
       "subtitle": "",
       "lip_sync": false,
-      "refs": ["assets/ref_evelyn_face.png", "assets/bg_dining_night.png"],
-      "prop_ids": ["folder"],
+      "refs": [
+        "assets/ref_evelyn_face.png",
+        "assets/bg_dining_night.png"
+      ],
+      "prop_ids": [
+        "folder"
+      ],
       "prompt_frame": "She sits at the table before closing the folder.",
       "prompt_video": "She closes the folder once and looks toward the door."
     },
@@ -40,8 +57,12 @@
       "speaker": "Evelyn",
       "subtitle": "好……这五年的情分，今天两清。",
       "lip_sync": false,
-      "refs": ["assets/frame_04_tail.png"],
-      "prop_ids": ["folder"],
+      "refs": [
+        "assets/frame_04_tail.png"
+      ],
+      "prop_ids": [
+        "folder"
+      ],
       "prompt_frame": "Her hand holds the pen just above the paper.",
       "prompt_video": "The pen completes one stroke and the ring is set down. Her mouth stays out of frame."
     }

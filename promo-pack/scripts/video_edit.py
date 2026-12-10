@@ -497,8 +497,8 @@ def compose_audio(shots, counts, fps, music, tmp):
                 sidechain = "[scraw]"
             filters.append(f"{sidechain}asplit=2[sc1][sc2]")
             filters.append(
-                f"{bed_label}[sc1]sidechaincompress=threshold=0.05:ratio=6:"
-                "attack=20:release=280[duck]"
+                f"{bed_label}[sc1]sidechaincompress=threshold=0.08:ratio=2.5:"
+                "attack=40:release=400[duck]"
             )
             filters.append(
                 "[0:a][duck][sc2]amix=inputs=3:normalize=0,"
