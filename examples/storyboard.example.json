@@ -9,7 +9,7 @@
   "cast": [
     {
       "id": "Evelyn",
-      "voice_id": "aliyun_vd_female_mature_cold",
+      "voice_id": "longanlingxin_v3.1",
       "instruction": "低声克制地说话，带一点委屈和停顿，像真人在安静房间里私下交谈。",
       "gender": "female"
     },

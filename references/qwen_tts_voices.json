@@ -597,27 +597,6 @@
     "description": "声音设计·女·妩媚妖娆·魅惑——妩媚慵懒的魅惑女声，适合风情/反派戏"
   },
   {
-    "profile_id": "aliyun_vd_female_mature_cold",
-    "voice_id": "qwen-audio-3.1-tts-plus-vd-ifline-fbadd65cd8b24ffea11c721e5b7e6737",
-    "model": "qwen-audio-3.1-tts-plus",
-    "gender": "female",
-    "age_group": "middle",
-    "styles": [
-      "女声",
-      "御姐",
-      "清冷",
-      "凌厉",
-      "上司",
-      "干练",
-      "冷面"
-    ],
-    "emotion": "calm",
-    "speed": 50,
-    "pitch": 50,
-    "volume": 50,
-    "description": "声音设计·女·清冷御姐·凌厉——凌厉干练的清冷御姐声，适合职场/权斗戏"
-  },
-  {
     "profile_id": "aliyun_vd_female_mature_gentle",
     "voice_id": "qwen-audio-3.1-tts-plus-vd-ifline-0e933c4d27cf439f8e5b3818c6eb8f70",
     "model": "qwen-audio-3.1-tts-plus",

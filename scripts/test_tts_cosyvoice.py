@@ -133,17 +133,17 @@ class TtsCosyVoiceTests(unittest.TestCase):
             self.assertEqual(written, ["assets/voice_v01.wav", "assets/voice_v02.wav", "assets/voice_v03.wav"])
             models = [json.loads(request.data.decode("utf-8"))["model"] for request in seen[0::2]]
             self.assertEqual(models, [tts.PLUS_MODEL, tts.FLASH_MODEL, tts.PLUS_MODEL])
-            self.assertEqual(len({row["voice_id"] for row in tts.voice_catalog().values()}), 86)
-            voice_id, model, _row = tts.resolve_voice("aliyun_vd_female_mature_cold")
+            self.assertEqual(len({row["voice_id"] for row in tts.voice_catalog().values()}), 85)
+            voice_id, model, _row = tts.resolve_voice("aliyun_vd_female_mature_gentle")
             self.assertEqual(model, tts.PLUS_MODEL)
             self.assertIn("vd-ifline", voice_id)
             with self.assertRaisesRegex(tts.TtsError, "不能改用"):
-                tts.resolve_voice("aliyun_vd_female_mature_cold", tts.FLASH_MODEL)
-            with self.assertRaisesRegex(tts.TtsError, "不在 86"):
+                tts.resolve_voice("aliyun_vd_female_mature_gentle", tts.FLASH_MODEL)
+            with self.assertRaisesRegex(tts.TtsError, "不在千问音色表"):
                 tts.resolve_voice("longxiaoxia_v2", "")
 
             data = {
-                "cast": [{"id": "Evelyn", "voice_id": "aliyun_vd_female_mature_cold",
+                "cast": [{"id": "Evelyn", "voice_id": "aliyun_vd_female_mature_gentle",
                           "instruction": "压着委屈说，不要播音腔。"}],
                 "shots": [{"id": "V1", "speaker": "Evelyn", "subtitle": "好。"}],
             }
@@ -202,7 +202,7 @@ class TtsCosyVoiceTests(unittest.TestCase):
 
             # 2) Per-shot instruction overrides cast instruction, no pitch sent, no model prefix leaked
             good = {
-                "cast": [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_female_mature_cold", "instruction": "默认冷静。"}],
+                "cast": [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_female_mature_gentle", "instruction": "默认冷静。"}],
                 "shots": [
                     {"id": "V1", "speaker": "Evelyn", "subtitle": "好。", "instruction": "压低声音，像在耳边悄悄说。"},
                     {"id": "V2", "speaker": "Evelyn", "subtitle": "行。"},
@@ -214,7 +214,7 @@ class TtsCosyVoiceTests(unittest.TestCase):
             self.assertEqual(req1["instruction"], "压低声音，像在耳边悄悄说。")
             self.assertEqual(req2["instruction"], "默认冷静。")
             self.assertNotIn("pitch", req1)
-            self.assertNotIn("Qwen-Audio", tts.performance(tts.voice_catalog()["aliyun_vd_female_mature_cold"]))
+            self.assertNotIn("Qwen-Audio", tts.performance(tts.voice_catalog()["aliyun_vd_female_mature_gentle"]))
 
 
 
@@ -231,7 +231,7 @@ class TtsCosyVoiceTests(unittest.TestCase):
             root = Path(tmp)
             data = {
                 "lang": "zh",
-                "cast": [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_female_mature_cold"}],
+                "cast": [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_female_mature_gentle"}],
                 "shots": [
                     {"id": "V1", "speaker": "Evelyn", "subtitle": "Adrian 没来。"},
                     {"id": "V2", "speaker": "Evelyn", "subtitle": "好。"},

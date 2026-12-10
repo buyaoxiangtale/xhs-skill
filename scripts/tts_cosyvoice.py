@@ -84,14 +84,14 @@ def _http_detail(exc: HTTPError, key: str) -> str:
 
 
 def voice_catalog(path: Path | None = None) -> dict[str, dict]:
-    """Index the 86 Qwen-Audio 3.1 voices by profile id and voice id."""
+    """Index the Qwen-Audio 3.1 voices by profile id and voice id."""
     global _CATALOG
     if path is None and _CATALOG is not None:
         return _CATALOG
     catalog_path = path or Path(__file__).resolve().parent.parent / "references" / "qwen_tts_voices.json"
     rows = json.loads(catalog_path.read_text(encoding="utf-8"))
-    if not isinstance(rows, list) or len(rows) != 86:
-        raise TtsError(f"音色表应有 86 条，实际 {len(rows) if isinstance(rows, list) else 0} 条")
+    if not isinstance(rows, list) or len(rows) != 85:
+        raise TtsError(f"音色表应有 85 条，实际 {len(rows) if isinstance(rows, list) else 0} 条")
     found: dict[str, dict] = {}
     for row in rows:
         if not isinstance(row, dict):
@@ -122,7 +122,7 @@ def resolve_voice(voice: str, explicit: str | None = None) -> tuple[str, str, di
         return voice_id, model, row
     if chosen:
         return voice, chosen, None
-    raise TtsError(f"{voice} 不在 86 个千问音色里。写入 model，或改用 references/qwen_tts_voices.json 中的音色")
+    raise TtsError(f"{voice} 不在千问音色表里。写入 model，或改用 references/qwen_tts_voices.json 中的音色")
 
 
 def performance(profile: dict | None, override: str | None = None) -> str:

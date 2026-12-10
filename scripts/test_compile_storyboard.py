@@ -400,7 +400,7 @@ class CompileStoryboardTests(unittest.TestCase):
         with self.assertRaisesRegex(cs.StoryboardError, "禁止跨性别错配"):
             cs.compile_storyboard(payload, source=Path("storyboard.json"))
 
-        payload["cast"] = [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_female_mature_cold"}]
+        payload["cast"] = [{"id": "Evelyn", "gender": "female", "voice_id": "longanlingxin_v3.1"}]
         _edit, jobs = cs.compile_storyboard(payload, source=Path("storyboard.json"))
         self.assertAlmostEqual(jobs["jobs"][0]["clip_seconds"], 5.2, places=2)
 
