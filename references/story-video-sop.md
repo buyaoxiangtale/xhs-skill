@@ -66,7 +66,7 @@ python scripts/compile_storyboard.py --input "作品目录/storyboard.json" --ch
 1. **定妆全身** `ref_<name>_full.png`：浅灰纯色背景、正面平光、自然站立、不拿道具。用 `t2i`。Gate A 确认这张脸可以继续用，再往下做。
 2. **正脸** `ref_<name>_face.png`：只参考全身锚点，锁五官、瞳色、发型和固定配饰。
 3. **三视图** `ref_<name>_turnaround.png`：只参考全身锚点。正面、90° 侧面、背面等高并排。Prompt 写明 `no labels, no arrows, no annotations, plain solid background`。
-4. **换装** `ref_<name>_outfit_<tag>.png`：不是每条片子的必做步。只有跨时间场次才出新服装，并且同时参考全身和正脸。同一 `scene_block` 里，同一角色只能引用同一张服装图；要换装必须换新的 `scene_block`，并在字幕、导读或画面说明里写时间过渡，例如「同一夜」或「次日」。编译对不上就直接报错。禁止在同一张复杂场景里又换装又换景。
+4. **换装** `ref_<name>_outfit_<tag>.png`：不是每条片子的必做步。只有跨到另一个时间才出新服装，并且同时参考全身和正脸。同一 `scene_block` 里，同一角色只能引用同一张服装图。换装必须换新的 `scene_block`，并写「次日」「第二天」「翌日」「几天后」「天亮」或「次晨」。同一夜、当晚、片刻后不能当作换装理由。编译对不上就直接报错。禁止在同一张复杂场景里又换装又换景。
 5. **空镜和道具**：每个会重复出现的场景先出无人空镜 `bg_<scene>.png`。同一场的镜头都把这张空镜放进 `--ref`。跨镜道具写在 `storyboard.json` 的 `props` 里，编译时会附进该镜的生成清单。
 
 派生图只参考最初的正面全身，禁止用上一张派生图再去生下一张，以免一张张漂走。
@@ -105,7 +105,17 @@ python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail -
 
 不要把全片切成一模一样的 5 秒。编译接受 0.4–6.0 秒，常用节奏是 1.2–2.5 秒。6 镜以上如果镜长全相同，编译直接报错。对白镜还要先落进第一节红线第 5 条。短句不要为了酝酿硬拉长。
 
-视频素材默认 `clip_audio: false`，模型只出画面。台词先按 `cast` 里的固定 `voice_id` 生成 wav，编译读到 `audio` 后回填秒数。同一段视频上的后一刀由编译器承接上一刀的结束帧，不要手写 `start`。音效绑 `on_choice_select` 或 `on_stamp_enter`，不要手算秒数。配乐是全片一条连续 BGM，人声用侧链压低；反转或选错的镜头可以写 `music_drop: true`，音乐会停 0.3 秒。`camera` 可以写 `punch_in`，`speed` 可以写 1.25–1.35，转场可以写 `flash_black` 或 `whip_pan`。
+视频素材默认 `clip_audio: false`，模型只出画面。台词先按 `cast` 里的固定 `voice_id` 生成 16-bit wav，镜头写上 `audio`，编译会把这条路径写进剪辑稿，并按去掉首尾死静音后的实测时长再加 0.15 秒回填 `seconds`。没有台词的镜头不要填 `audio`。同一段视频上的后一刀按倍速承接上一刀用掉的素材，不要手写 `start`。倍速后的入点加本刀时长如果超出原素材，剪辑直接报错，避免尾部冻帧。音效绑 `on_choice_select` 或 `on_stamp_enter`，不要手算秒数。配乐是全片一条连续 BGM，人声用侧链压低。`music_drop` 可以写 `true`（段首骤停）、一个秒数，或 `on_choice_select` / `on_stamp_enter`，音乐在那个时刻停 0.35 秒。`camera` 可以写 `punch_in`，`speed` 可以写 1.25–1.35，转场可以写 `flash_black` 或 `whip_pan`。
+
+阿里云 CosyVoice 的密钥只放环境变量 `DASHSCOPE_API_KEY`。工作区接口再加 `DASHSCOPE_WORKSPACE_ID`。不要把密钥写进仓库或作品目录。
+
+```powershell
+python scripts/tts_cosyvoice.py --input "作品目录/storyboard.json" --rate 1.12
+python scripts/compile_storyboard.py --input "作品目录/storyboard.json"
+python scripts/audit_audio.py --wav "作品目录/assets/voice_v01.wav" --expect speech
+```
+
+`--rate` 用 1.1–1.15 可以把一句压到大约 2.2–3.5 秒。对白里的英文名要先听一遍；中英混读发硬时，改成中文名或减少停顿标点。生成结果是 24000Hz、16-bit wav。
 
 仍需要原声衔接时，`video-edit.json` 的段上可以写：
 

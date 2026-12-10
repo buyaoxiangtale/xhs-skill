@@ -6,7 +6,7 @@
   "accent": "#d4b88c",
   "comment_seed": "如果是你，这一步会选哪个？",
   "cast": [
-    {"id": "Evelyn", "voice_id": "zh_female_cold"}
+    {"id": "Evelyn", "voice_id": "longxiaoxia_v2"}
   ],
   "props": [
     {"id": "folder", "appearance": "one cream acquisition folder, no readable text"}

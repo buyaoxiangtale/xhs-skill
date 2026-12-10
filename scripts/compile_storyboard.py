@@ -40,7 +40,7 @@ _CAMERA_PRESETS = {
     "punch_in": [[0.5, 0.46, 1], [0.5, 0.42, 1.22]],
 }
 _OUTFIT_RE = re.compile(r"(?:^|/)ref_([A-Za-z0-9]+)_outfit_([A-Za-z0-9_]+)\.[A-Za-z0-9]+$")
-_TIME_CUE_RE = re.compile(r"次日|第二天|翌日|当晚|同一夜|片刻后|稍后|几小时后|小时后|与此同时|天亮|清晨|深夜")
+_TIME_CUE_RE = re.compile(r"次日|第二天|翌日|几天后|一周后|几个月后|一年后|天亮|清晨|次晨")
 _SPEECH_PROMPT_RE = re.compile(
     r"\{dialogue\}|does not speak|do not speak|don't speak|offscreen|mandarin|"
     r"lip[- ]?sync|画外音|不要说话|配音|台词|voiceover|voice over|\bsays\b|\bsaid\b|narration",
@@ -174,6 +174,15 @@ def _cast_ids(data: dict) -> set[str] | None:
     return set(names)
 
 
+def _clip_audio_enabled(shot: dict) -> bool:
+    if shot.get("clip_audio") is True:
+        return True
+    if shot.get("clip_audio") is False:
+        return False
+    cuts = shot.get("cuts") or []
+    return any(isinstance(item, dict) and item.get("clip_audio") is True for item in cuts)
+
+
 def _reject_speech_prompt(where: str, prompt: str, spoken: str) -> None:
     if _SPEECH_PROMPT_RE.search(prompt) or (spoken and spoken in prompt):
         raise StoryboardError(f"{where} 的 prompt_video 只写看得见的动作和表情，不要写台词或语音指令")
@@ -187,10 +196,27 @@ def _chain_cut_starts(cuts: list[dict], seconds: float) -> None:
             continue
         at = float(cut.get("at") or 0)
         nxt = float(cuts[index + 1]["at"]) if index + 1 < len(cuts) else 1.0
-        span = max(0.0, (nxt - at) * seconds)
+        speed = float(cut.get("speed") or 1.0)
+        span = max(0.0, (nxt - at) * seconds * speed)
         start = consumed.get(str(video), 0.0)
         cut["start"] = round(start, 3)
         consumed[str(video)] = start + span
+
+
+def _resolve_music_drop(raw, seconds: float, cuts: list[dict], where: str):
+    """True drops at 0. An event name is resolved to the same second as that picture cut."""
+    if raw in (None, False):
+        return None
+    if raw is True:
+        return 0.0
+    if isinstance(raw, str) and raw.strip():
+        return _event_time(raw.strip(), seconds, cuts, where)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise StoryboardError(f"{where}.music_drop 须为布尔值、秒数或 on_choice_select / on_stamp_enter")
+    value = round(float(raw), 3)
+    if not 0 <= value <= seconds + 0.001:
+        raise StoryboardError(f"{where}.music_drop {value} 超出本镜 {seconds:.2f} 秒")
+    return value
 
 
 def _event_time(event: str, seconds: float, cuts: list[dict], where: str) -> float:
@@ -383,7 +409,8 @@ def compile_storyboard(
         if not isinstance(video_prompt, str):
             raise StoryboardError(f"{where}.prompt_video 必须是字符串")
         spoken = subtitle.strip()
-        _reject_speech_prompt(where, video_prompt, spoken)
+        if not _clip_audio_enabled(shot):
+            _reject_speech_prompt(where, video_prompt, spoken)
         if shot.get("lip_sync") is True and subtitle.strip():
             lip_sync += 1
         _check_line_pace(where, stage, float(seconds), spoken, shot.get("lip_sync") is True)
@@ -450,6 +477,8 @@ def compile_storyboard(
             "music": shot.get("music", 0.5),
             "shots": cuts,
         }
+        if audio_rel:
+            segment["audio"] = audio_rel
         if shot.get("audio_lead_in"):
             segment["audio_lead_in"] = shot["audio_lead_in"]
         if shot.get("audio_tail"):
@@ -461,15 +490,14 @@ def compile_storyboard(
         if shot.get("caption") == "none":
             primary["caption"] = "none"
             primary["subtitle"] = ""
-        _chain_cut_starts(cuts, float(seconds))
         _apply_motion(shot, cuts, where)
+        _chain_cut_starts(cuts, float(seconds))
         resolved_effects = _resolve_effects(shot.get("effects"), float(seconds), cuts, where)
         if resolved_effects:
             segment["effects"] = resolved_effects
-        if shot.get("music_drop") is True:
-            segment["music_drop"] = True
-        elif shot.get("music_drop") not in (None, False):
-            raise StoryboardError(f"{where}.music_drop 须为布尔值")
+        music_drop = _resolve_music_drop(shot.get("music_drop", False), float(seconds), cuts, where)
+        if music_drop is not None:
+            segment["music_drop"] = music_drop
         segments.append(segment)
 
         prop_notes = []

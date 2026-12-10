@@ -9,7 +9,7 @@ from PIL import Image
 
 from promo_pack import ledger_dialogue_issues, plan_shots, video_public_text
 import sfx
-from video_edit import camera_frame, clip_audio_placements, compose_audio, cut_frames, read_edit, timing, validate_double_be_sop
+from video_edit import camera_frame, clip_audio_placements, compose_audio, cut_frames, read_edit, timing, validate_double_be_sop, _shifted_crop
 
 
 class VideoEditTests(unittest.TestCase):
@@ -62,7 +62,44 @@ class VideoEditTests(unittest.TestCase):
         self.assertEqual(cut["transition"], "whip_pan")
         self.assertEqual(cut["motion"], "shake")
         self.assertEqual(cut["speed"], 1.25)
-        self.assertTrue(plan["edit_segments"][0]["music_drop"])
+        self.assertEqual(plan["edit_segments"][0]["music_drop"], 0.0)
+
+    def test_shake_crop_stays_inside_the_frame(self):
+        photo = Image.new("RGB", (40, 80), "#ee0022")
+        photo.paste("#0033ff", (20, 0, 40, 80))
+        shifted = _shifted_crop(photo, 1.06, 8, 0)
+        self.assertEqual(shifted.size, photo.size)
+        self.assertGreater(shifted.getpixel((0, 40))[0], shifted.getpixel((0, 40))[2])
+
+    def test_storyboard_audio_keeps_compiled_seconds(self):
+        import array
+        import wave
+        wav = self.dir / "voice.wav"
+        with wave.open(str(wav), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(8000)
+            handle.writeframes(array.array("h", [800] * 8000).tobytes())
+        self.data = {"segments": [{
+            "purpose": "独立配音",
+            "seconds": 1.2,
+            "audio": "voice.wav",
+            "shots": [{"image": "clue.png", "subtitle": "好。", "speaker": "她"}],
+        }]}
+        plan = self.prepare()
+        segment = plan["edit_segments"][0]
+        self.assertEqual(segment["seconds"], 1.2)
+        self.assertTrue(segment["audio"].endswith("voice.wav"))
+        self.assertFalse(segment["voice_sets_duration"])
+        self.assertEqual(timing(plan["edit_segments"], 30, 60), [36])
+
+        self.pack["audio"] = [{"for_index": 0, "path": str(wav), "text": "好。"}]
+        self.data = {"segments": [{
+            "scene": 1, "purpose": "旧介绍稿配音", "seconds": 2,
+            "shots": [{"image": "clue.png"}],
+        }]}
+        with self.assertRaisesRegex(ValueError, "有配音"):
+            self.prepare()
 
     def test_camera_can_follow_action_or_stay_on_clue(self):
         photo = Image.new("RGB", (40, 80), "#ee0022")
@@ -165,7 +202,7 @@ class VideoEditTests(unittest.TestCase):
 
         clip_silent = self.dir / "clip_silent.mp4"
         sfx.run_checked([
-            "-f", "lavfi", "-i", "color=c=0x162030:s=128x192:r=30:d=1.2",
+            "-f", "lavfi", "-i", "color=c=0x162030:s=128x192:r=30:d=10.5",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(clip_silent),
         ], what="合成测试静音视频")
 
@@ -265,6 +302,24 @@ class VideoEditTests(unittest.TestCase):
         self.assertEqual(len(incoming), 1)
         self.assertAlmostEqual(placed[1][0]["ss"], 0.4)
         self.assertAlmostEqual(placed[1][1]["ss"], 2.5)
+
+    def test_speed_cannot_read_past_the_source(self):
+        try:
+            sfx.find_ffmpeg()
+        except RuntimeError:
+            self.skipTest("ffmpeg unavailable")
+        clip = self.dir / "short_speed.mp4"
+        sfx.run_checked([
+            "-f", "lavfi", "-i", "color=c=0x162030:s=64x64:r=30:d=1.2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(clip),
+        ], what="合成短视频")
+        self.data = {"segments": [{
+            "purpose": "提速会读出素材",
+            "seconds": 2.0,
+            "shots": [{"video": clip.name, "speed": 1.5, "caption": "none"}],
+        }]}
+        with self.assertRaisesRegex(ValueError, "超出"):
+            self.prepare()
 
     def test_audio_cut_cannot_run_past_the_clip(self):
         clip = self.dir / "short.mp4"

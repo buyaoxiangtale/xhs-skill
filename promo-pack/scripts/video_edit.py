@@ -7,7 +7,7 @@ import math
 import subprocess
 from tempfile import TemporaryFile
 
-from PIL import Image, ImageChops, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 import sfx
 from render import get_font, wrap
@@ -91,11 +91,45 @@ def _continue_same_clip(cuts, seconds):
         if not video:
             continue
         nxt = cuts[index + 1]["at"] if index + 1 < len(cuts) else 1.0
-        span = max(0.0, (nxt - cut["at"]) * seconds)
+        speed = float(cut.get("speed") or 1.0)
+        span = max(0.0, (nxt - cut["at"]) * seconds * speed)
         previous = consumed.get(video)
         if previous is not None and cut["start"] + 0.02 < previous:
             cut["start"] = round(previous, 3)
         consumed[video] = cut["start"] + span
+
+
+def _guard_source_length(cuts, seconds):
+    """Reject a cut whose sped-up playback would run past the source and freeze."""
+    for index, cut in enumerate(cuts):
+        video = cut.get("video")
+        if not video:
+            continue
+        nxt = cuts[index + 1]["at"] if index + 1 < len(cuts) else 1.0
+        cut_dur = max(0.0, (nxt - cut["at"]) * seconds)
+        speed = float(cut.get("speed") or 1.0)
+        needed = float(cut.get("start") or 0) + cut_dur * speed
+        duration = float(sfx.probe(str(video)).get("duration") or 0)
+        if duration <= 0:
+            raise ValueError(f"无法读取视频时长：{Path(video).name}")
+        if needed > duration + 0.05:
+            raise ValueError(
+                f"{Path(video).name} 从 {float(cut.get('start') or 0):.2f}s 按 {speed:g} 倍速播放 {cut_dur:.2f}s，"
+                f"用到素材 {needed:.2f}s，超出 {duration:.2f}s"
+            )
+
+
+def _shifted_crop(image, scale, dx, dy):
+    """Scale up, then crop. The offset stays inside the enlarged frame."""
+    width, height = image.size
+    scaled = image.resize(
+        (max(width + 1, round(width * scale)), max(height + 1, round(height * scale))),
+        Image.Resampling.BICUBIC,
+    )
+    sw, sh = scaled.size
+    left = min(max(0, (sw - width) / 2 + dx), sw - width)
+    top = min(max(0, (sh - height) / 2 + dy), sh - height)
+    return scaled.crop((round(left), round(top), round(left) + width, round(top) + height))
 
 
 def read_edit(path, pack):
@@ -136,10 +170,7 @@ def read_edit(path, pack):
     for i, segment in enumerate(segments, 1):
         where = f"段 {i}"
         fields(segment, {"scene", "purpose", "seconds", "tail", "music", "effects", "shots", "stage",
-                         "audio_lead_in", "audio_tail", "music_drop"}, where)
-        music_drop = segment.get("music_drop", False)
-        if not isinstance(music_drop, bool):
-            raise ValueError(f"{where}.music_drop 须为布尔值")
+                         "audio_lead_in", "audio_tail", "music_drop", "audio"}, where)
         stage = segment.get("stage")
         if stage is not None and stage not in {"hook", "story", "choice", "be", "be1", "be2", "rewrite", "cta"}:
             raise ValueError(f"{where}.stage 仅支持 hook / story / choice / be / be1 / be2 / rewrite / cta")
@@ -155,11 +186,23 @@ def read_edit(path, pack):
                 raise ValueError(f"{where} scene 必须对应介绍稿中的叙事页（从 1 开始）")
             origin = source[index - 1]
             voice = voices.get(index - 1)
-        if voice and "seconds" in segment:
+        if segment.get("audio"):
+            audio_path = media(segment["audio"], where, "audio")
+            voice = {"path": audio_path, "text": ""}
+        if voice and "seconds" in segment and index is not None:
             raise ValueError(f"{where} 有配音，请用 tail 留停顿")
         if not voice and "tail" in segment:
             raise ValueError(f"{where} 无配音，请用 seconds 定时长")
         seconds = number(segment.get("seconds", origin.get("seconds", 1.5)), .2, 60, f"{where}.seconds")
+        raw_drop = segment.get("music_drop", False)
+        if raw_drop is True:
+            music_drop = 0.0
+        elif raw_drop in (False, None):
+            music_drop = False
+        elif type(raw_drop) in (int, float):
+            music_drop = number(float(raw_drop), 0, seconds, f"{where}.music_drop")
+        else:
+            raise ValueError(f"{where}.music_drop 须为布尔值或秒数")
         tail = number(segment.get("tail", .2), 0, 4, f"{where}.tail")
         audio_lead_in = number(segment.get("audio_lead_in", 0), 0, 1.5, f"{where}.audio_lead_in")
         audio_tail = number(segment.get("audio_tail", 0), 0, 1.5, f"{where}.audio_tail")
@@ -260,11 +303,13 @@ def read_edit(path, pack):
                          "cta_card": cta_card, "transition": transition,
                          "speed": speed, "motion": motion})
         _continue_same_clip(cuts, seconds)
+        _guard_source_length(cuts, seconds)
         result.append({**origin, "kind": "edit", "scene": index, "purpose": purpose, "stage": stage,
                        "audio": voice["path"] if voice else None, "voice_text": voice["text"] if voice else "",
                        "seconds": seconds, "tail": tail, "music_level": bed, "effects": effects, "cuts": cuts,
                        "audio_lead_in": audio_lead_in, "audio_tail": audio_tail,
-                       "music_drop": music_drop})
+                       "music_drop": music_drop,
+                       "voice_sets_duration": index is not None and bool(voice)})
     for target, stream in sorted(assets):
         if stream == "image":
             with Image.open(target) as im:
@@ -292,11 +337,13 @@ def timing(shots, fps, limit):
     for shot in shots:
         duration = shot["seconds"]
         voice = shot.get("audio")
-        if voice:
+        if voice and shot.get("voice_sets_duration"):
             spoken = sfx.audio_duration(voice)
             if spoken <= 0:
                 raise ValueError(f"无法读取配音：{voice}")
             duration = spoken + shot["tail"]
+        elif voice and sfx.audio_duration(voice) <= 0:
+            raise ValueError(f"无法读取配音：{voice}")
         count = math.ceil(duration * fps)
         if any(cue["at"] >= count / fps for cue in shot["effects"]):
             raise ValueError(f"{shot['purpose']} 的音效时间超出本段")
@@ -423,8 +470,12 @@ def compose_audio(shots, counts, fps, music, tmp):
             in_idx = sum(1 for tok in args if tok == "-i")
             args += ["-stream_loop", "-1", "-ss", f"{elapsed % music_seconds:.5f}", "-i", music]
             volume = f"volume={gain:.6f}"
-            if shot.get("music_drop"):
-                volume = f"volume='if(lt(t,0.3),0,{gain:.6f})':eval=frame"
+            drop = shot.get("music_drop", False)
+            if drop is not False:
+                drop_at = 0.0 if drop is True else float(drop)
+                volume = (
+                    f"volume='if(between(t,{drop_at:.3f},{drop_at + 0.35:.3f}),0,{gain:.6f})':eval=frame"
+                )
             fades = ""
             if i == 0:
                 fade = min(.08, duration / 3)
@@ -659,11 +710,19 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
                         rendered = Image.blend(black, rendered, f / max(black_frames, 1))
                     if f < flash_frames:
                         rendered = Image.blend(white, rendered, f / flash_frames)
-                    if cut.get("motion") == "shake":
-                        rendered = ImageChops.offset(rendered, 2 if f % 2 == 0 else -2, 1 if (f // 2) % 2 == 0 else -1)
+                    if cut.get("motion") == "shake" and f < 8:
+                        amp = max(2, int(14 * (1 - f / 8)))
+                        rendered = _shifted_crop(
+                            rendered, 1.06,
+                            amp if f % 2 == 0 else -amp,
+                            amp // 2 if (f // 2) % 2 == 0 else -(amp // 2),
+                        )
                     if f < whip_frames:
-                        shift = int(size[0] * 0.22 * (1 - f / max(whip_frames, 1)))
-                        rendered = ImageChops.offset(rendered, shift, 0)
+                        progress = 1 - f / max(whip_frames, 1)
+                        travel = (max(size[0] + 1, round(size[0] * 1.22)) - size[0]) / 2
+                        rendered = _shifted_crop(rendered, 1.22, travel * progress, 0)
+                        softened = rendered.filter(ImageFilter.GaussianBlur(radius=max(0.4, 1.4 * progress)))
+                        rendered = Image.blend(rendered, softened, 0.35 * progress)
                     elif f < rewind_frames:
                         # Subtle VHS scanline flash & slice jitter during rewind entry.
                         k = 1.0 - f / rewind_frames
