@@ -327,14 +327,17 @@ def _shot_base(shot, prof, fp, style, tag: str = "") -> "object":
     return compose_screen(prof, {**base, "tag": tag}, fp, with_text=False)
 
 
+def video_seconds_limit(vcfg, sop_mode):
+    return 75 if sop_mode == "story_be_cta" else float(vcfg.get("max_seconds", 60))
+
+
 def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
     from tempfile import TemporaryDirectory
     from video_edit import compose_audio, cut_frames, frames, timing, validate_double_be_sop
 
     fps = int(vcfg.get("fps", 30))
     sop_mode = pack.get("sop_mode")
-    max_sec = max(int(vcfg.get("max_seconds", 60)), 75 if sop_mode == "story_be_cta" else 60)
-    counts = timing(shots, fps, max_sec)
+    counts = timing(shots, fps, video_seconds_limit(vcfg, sop_mode))
     sop_report = None
     if sop_mode in {"be_rewrite", "double_be_rewrite", "story_be_cta"}:
         sop_report = validate_double_be_sop(shots, counts, fps, sop_mode=sop_mode)
@@ -530,12 +533,12 @@ def cmd_animatic(args) -> int:
     prof = profiles[getattr(args, "profile", None) or "vertical_916"]
     fps = int(vcfg.get("fps", 30))
     # Minimal pack shim so animatic can run even before post.json/images are ready.
-    pack = read_pack(wd) if (wd / "post.json").is_file() else {
+    pack = read_pack(wd, images_only=True, include_edit=False) if (wd / "post.json").is_file() else {
         "project": wd.name, "style": "otome", "theme": edit_raw.get("theme", "noir_cinema"),
         "story_digest": "animatic", "images": [], "audio": [],
     }
     style = styles.get(pack.get("style", "otome"), styles["otome"])
-    out = workdir_out(wd, pack) if (wd / "post.json").is_file() else (wd / "out")
+    out = wd / "out"
     cache = wd / ".promo-cache" / "animatic"
     cache.mkdir(parents=True, exist_ok=True)
     mp4 = out / "video" / "animatic.mp4"
@@ -561,7 +564,7 @@ def cmd_animatic(args) -> int:
         anim_json.write_text(json.dumps(anim_edit, ensure_ascii=False, indent=2), encoding="utf-8")
         parsed = read_edit(anim_json, pack)
         shots = plan_shots({**pack, **parsed})
-        counts = timing(shots, fps, max(int(vcfg.get("max_seconds", 60)), 75))
+        counts = timing(shots, fps, video_seconds_limit(vcfg, parsed.get("sop_mode")))
         track = compose_audio(shots, counts, fps, parsed["edit_music"], tmp)
         staged = tmp / "animatic.mp4"
         stream = frames(shots, counts, fps, prof, fp, parsed["edit_accent"],
@@ -1004,7 +1007,10 @@ def cmd_check(args) -> int:
         chk("视频有 AAC 音轨", "aac" in (info.get("audio") or "").lower(),
             str(info.get("audio")))
         d = info.get("duration") or 0
-        chk("视频时长 ≤60s", d <= float(defaults["video"].get("max_seconds", 60)) + 1,
+        mode = pack.get("sop_mode")
+        limit = video_seconds_limit(defaults["video"], mode)
+        tolerance = 1 / defaults["video"].get("fps", 30) if mode == "story_be_cta" else 1
+        chk(f"视频时长 ≤{limit:g}s", d <= limit + tolerance,
             f"{d:.1f}s")
         # 自审（满屏率/亮度/动态感/文字可读性）红灯直接拦交付
         say("[check] 跑成片自审…")

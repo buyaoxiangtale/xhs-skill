@@ -447,19 +447,19 @@ def _music_gain_expr(plan: list[dict]) -> str:
             continue
         in_start = max(seg_start, drop_at - ramp)
         out_end = min(seg_end, drop_end + ramp)
-        base_expr = expr
-        drop_expr = f"if(between(t,{drop_at:.3f},{drop_end:.3f}),0,{base_expr})"
+        gain = item["gain"]
+        drop_expr = f"if(between(t,{drop_at:.3f},{drop_end:.3f}),0,{expr})"
         if drop_at > in_start + 1e-4:
             span_in = drop_at - in_start
             drop_expr = (
                 f"if(between(t,{in_start:.3f},{drop_at:.3f}),"
-                f"({base_expr})*(({drop_at:.3f}-t)/{span_in:.3f}),{drop_expr})"
+                f"{gain:.6f}*(({drop_at:.3f}-t)/{span_in:.3f}),{drop_expr})"
             )
         if out_end > drop_end + 1e-4:
             span_out = out_end - drop_end
             drop_expr = (
                 f"if(between(t,{drop_end:.3f},{out_end:.3f}),"
-                f"({base_expr})*((t-{drop_end:.3f})/{span_out:.3f}),{drop_expr})"
+                f"{gain:.6f}*((t-{drop_end:.3f})/{span_out:.3f}),{drop_expr})"
             )
         expr = drop_expr
     return expr

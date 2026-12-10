@@ -44,6 +44,37 @@ class VideoEditTests(unittest.TestCase):
         Image.new("RGB", (40,80), "red").save(self.image)
         self.assertNotEqual(before, self.prepare()["story_digest"])
 
+    def test_animatic_uses_still_before_validating_missing_video_in_post_project(self):
+        from types import SimpleNamespace
+        from promo_pack import cmd_animatic
+        from story_input import read_pack
+
+        post = {
+            "version": 1, "work_title": "预演", "editorial_brief": "brief.md",
+            "post": {"platform": "xiaohongshu", "title": "预演", "note": "台词预演", "tags": []},
+            "images": [
+                {"kind": "image", "path": "clue.png", "art_text": ""},
+                {"kind": "scene", "speaker": "角色", "text": "等等。", "background": "clue.png",
+                 "source": {"role": "quote", "locator": "V1", "visual": "角色回头"}},
+            ],
+        }
+        (self.dir / "post.json").write_text(json.dumps(post), "utf-8")
+        (self.dir / "brief.md").write_text("角色在门口等人。", "utf-8")
+        self.data["segments"][0]["shots"] = [{"video": "clip_01.mp4"}]
+        self.edit.write_text(json.dumps(self.data), "utf-8")
+        Image.new("RGB", (40, 80), "green").save(self.dir / "frame_01.png")
+        root = str(Path(__file__).resolve().parents[2])
+
+        def write_preview(stream, w, h, fps, track, staged, **kwargs):
+            staged.write_bytes(b"preview")
+
+        with mock.patch.dict("os.environ", XHS_VN_SKILL_DIR=root):
+            with self.assertRaisesRegex(ValueError, "clip_01.mp4"):
+                read_pack(self.dir)
+            with mock.patch("video_edit.compose_audio"), mock.patch.object(sfx, "encode_frames_pipe", write_preview):
+                self.assertEqual(cmd_animatic(SimpleNamespace(workdir=self.dir)), 0)
+        self.assertTrue((self.dir / "out" / "video" / "animatic.mp4").is_file())
+
     def test_dialogue_cannot_hide_subtitle_or_duplicate_cut(self):
         self.data["segments"][1]["shots"][1]["caption"] = "none"
         with self.assertRaisesRegex(ValueError, "完整显示字幕"):
@@ -413,6 +444,8 @@ class VideoEditTests(unittest.TestCase):
         self.assertIn("between(t,1.980,2.000)", expr)
         self.assertIn("between(t,2.000,2.350),0", expr)
         self.assertIn("between(t,2.350,2.370)", expr)
+        drops = [{"start": 2.0 * i, "duration": 2.0, "gain": 0.5, "drop": 1.0} for i in range(6)]
+        self.assertLess(len(_music_gain_expr(drops)), 6 * 512)
 
         # 64s story_be_cta passes under 75s cap and flags slow cut density (>3.2s/cut)
         long_segs = [

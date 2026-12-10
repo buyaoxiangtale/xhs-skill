@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 
-def read_pack(workdir, *, images_only=False):
+def read_pack(workdir, *, images_only=False, include_edit=True):
     settings = workdir / "pack.json"
     legacy = json.loads(settings.read_text("utf-8-sig")) if settings.exists() else {}
     source = legacy.get("story_post")
@@ -20,7 +20,7 @@ def read_pack(workdir, *, images_only=False):
                 from vn_editorial import video_pack
                 pack = video_pack(post, images_only=True) if images_only else video_pack(post)
                 timeline = workdir / (legacy.get("video_edit") or "video-edit.json")
-                if pack["images"] and (legacy.get("video_edit") or timeline.exists()):
+                if include_edit and pack["images"] and (legacy.get("video_edit") or timeline.exists()):
                     from video_edit import read_edit
                     pack.update(read_edit(timeline, pack))
                 return pack
