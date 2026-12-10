@@ -4,8 +4,10 @@ import json
 import tempfile
 import unittest
 import wave
+from email.message import Message
 from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError
 
 import tts_cosyvoice as tts
 
@@ -71,6 +73,7 @@ class TtsCosyVoiceTests(unittest.TestCase):
             with wave.open(str(root / "assets" / "voice_v01.wav"), "rb") as handle:
                 self.assertEqual(handle.getsampwidth(), 2)
             self.assertEqual(seen[0].get_header("Authorization"), "Bearer secret-key")
+            self.assertNotIn("language_hints", seen[0].data.decode("utf-8"))
             self.assertNotIn("secret-key", seen[1].full_url)
             self.assertIn("dashscope.aliyuncs.com", tts.endpoint({}))
             self.assertIn("workspace.cn-beijing", tts.endpoint({"DASHSCOPE_WORKSPACE_ID": "workspace"}))
@@ -82,6 +85,21 @@ class TtsCosyVoiceTests(unittest.TestCase):
                     data, root, key="secret-key", rate=1.12, sample_rate=24000,
                     model="cosyvoice-v2", overwrite=True, opener=opener,
                 )
+
+    def test_http_error_prints_service_message_without_the_key(self):
+        def opener(request, timeout=0):
+            body = json.dumps({
+                "code": "InvalidParameter",
+                "message": "voice rejected secret-key",
+            }).encode("utf-8")
+            raise HTTPError(request.full_url, 400, "Bad Request", Message(), BytesIO(body))
+
+        with self.assertRaises(tts.TtsError) as caught:
+            tts.synthesize("好。", "longxiaoxia_v2", key="secret-key", opener=opener)
+        text = str(caught.exception)
+        self.assertIn("InvalidParameter", text)
+        self.assertIn("voice rejected", text)
+        self.assertNotIn("secret-key", text)
 
 
 if __name__ == "__main__":

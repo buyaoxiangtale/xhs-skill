@@ -251,8 +251,19 @@ class CompileStoryboardTests(unittest.TestCase):
             voiced = _shot(1, "medium", 5.0, "签字。")
             voiced["audio"] = "assets/line.wav"
             edit, _jobs = cs.compile_storyboard(self.story([voiced]), source=root / "storyboard.json")
-            self.assertEqual(edit["segments"][0]["seconds"], 0.95)
+            self.assertEqual(edit["segments"][0]["seconds"], 1.25)
             self.assertEqual(edit["segments"][0]["audio"], "assets/line.wav")
+
+            lead = array.array("h", [0] * int(rate * 0.25))
+            with wave.open(str(folder / "lead.wav"), "wb") as handle:
+                handle.setnchannels(1)
+                handle.setsampwidth(2)
+                handle.setframerate(rate)
+                handle.writeframes((lead + tone + silence).tobytes())
+            led = _shot(1, "medium", 5.0, "签字。")
+            led["audio"] = "assets/lead.wav"
+            edit, _jobs = cs.compile_storyboard(self.story([led]), source=root / "storyboard.json")
+            self.assertGreaterEqual(edit["segments"][0]["seconds"], 0.25 + 0.8 + 0.15)
 
         gown = _shot(1, "medium", 2.0)
         gown["scene_block"] = "night"

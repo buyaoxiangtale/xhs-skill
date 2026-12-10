@@ -46,6 +46,26 @@ def _redact(text: str, secret: str) -> str:
     return text
 
 
+def _http_detail(exc: HTTPError, key: str) -> str:
+    """Surface the service code and message without keeping the API key."""
+    raw = b""
+    try:
+        raw = exc.read() or b""
+    except Exception:
+        raw = b""
+    text = raw.decode("utf-8", "replace")
+    code = ""
+    message = text
+    try:
+        payload = json.loads(text) if text else {}
+    except json.JSONDecodeError:
+        payload = {}
+    if isinstance(payload, dict):
+        code = str(payload.get("code") or "")
+        message = str(payload.get("message") or text)
+    return _redact(f"HTTP {getattr(exc, 'code', '')} {code} {message}".strip(), key)
+
+
 def synthesize(text: str, voice: str, *, key: str, rate: float = 1.12, sample_rate: int = 24000,
                model: str = "cosyvoice-v2", opener=urlopen, env: dict[str, str] | None = None) -> bytes:
     """Return a 16-bit wav. `opener` is injectable so tests do not touch the network."""
@@ -57,7 +77,6 @@ def synthesize(text: str, voice: str, *, key: str, rate: float = 1.12, sample_ra
             "format": "wav",
             "sample_rate": sample_rate,
             "rate": rate,
-            "language_hints": ["zh"],
         },
     }, ensure_ascii=False).encode("utf-8")
     request = Request(endpoint(env), data=body, headers={
@@ -67,7 +86,9 @@ def synthesize(text: str, voice: str, *, key: str, rate: float = 1.12, sample_ra
     try:
         with opener(request, timeout=120) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+    except HTTPError as exc:
+        raise TtsError(f"CosyVoice 请求失败：{_http_detail(exc, key)}") from None
+    except (URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
         raise TtsError(_redact(f"CosyVoice 请求失败：{exc}", key)) from None
     url = str(((payload.get("output") or {}).get("audio") or {}).get("url") or "")
     if not url:
@@ -75,7 +96,9 @@ def synthesize(text: str, voice: str, *, key: str, rate: float = 1.12, sample_ra
     try:
         with opener(Request(url), timeout=120) as response:
             data = response.read()
-    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+    except HTTPError as exc:
+        raise TtsError(f"下载配音失败：{_http_detail(exc, key)}") from None
+    except (URLError, TimeoutError, OSError) as exc:
         raise TtsError(_redact(f"下载配音失败：{exc}", key)) from None
     if not data.startswith(b"RIFF"):
         raise TtsError("CosyVoice 返回的不是 wav")

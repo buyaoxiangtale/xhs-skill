@@ -127,7 +127,10 @@ def _check_line_pace(where: str, stage: str, seconds: float, subtitle: str, lip_
 
 
 def _speech_seconds(path: Path) -> float:
-    """Trim leading and trailing dead air, then add one breath."""
+    """Keep the real leading offset, trim only the trailing dead air, then add one breath.
+
+    Playback starts at 0. Dropping the opening silence here would cut the end of the line.
+    """
     with wave.open(str(path), "rb") as handle:
         rate = handle.getframerate()
         width = handle.getsampwidth()
@@ -139,14 +142,12 @@ def _speech_seconds(path: Path) -> float:
     samples = array.array("h")
     samples.frombytes(usable)
     frame_count = len(samples) // channels
-    first = last = None
+    last = None
     for index in range(frame_count):
         peak = max(abs(int(samples[index * channels + channel])) for channel in range(channels))
         if peak >= 400:
-            if first is None:
-                first = index
             last = index
-    span = 0.0 if first is None or last is None else (last - first + 1) / rate
+    span = 0.0 if last is None else (last + 1) / rate
     seconds = round(span + _BREATH_SEC, 3)
     if not _MIN_SECONDS <= seconds <= _MAX_SECONDS:
         raise StoryboardError(
