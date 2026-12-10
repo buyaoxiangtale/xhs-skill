@@ -65,9 +65,21 @@
       "seed_node": "9",
       "seed_field": "noise_seed",
       "presets": {
-        "draft": {"width": 480, "height": 864, "length": 56},
-        "final": {"width": 768, "height": 1344, "length": 124}
-      }
+        "draft": {
+          "width": 480,
+          "height": 864,
+          "length": 56
+        },
+        "final": {
+          "width": 768,
+          "height": 1344,
+          "length": 124
+        }
+      },
+      "audio_node": "",
+      "audio_field": "audio",
+      "fps": 24,
+      "frame_step": 4
     }
   }
 }

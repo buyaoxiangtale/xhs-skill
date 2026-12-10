@@ -490,5 +490,34 @@ class MediaGenTests(unittest.TestCase):
         self.assertEqual(patched["5"]["inputs"]["audio"], ["18", 0])
 
 
+
+    def test_seconds_to_frames_and_run_jobs_passes_length(self):
+        self.assertEqual(mg.seconds_to_frames(5.5, {"fps": 24, "frame_step": 4}), 140)
+        self.assertEqual(mg.seconds_to_frames(1.2, {"fps": 24, "frame_step": 4}), 36)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs = root / "media_jobs.json"
+            jobs.write_text(json.dumps({"jobs": [{
+                "shot_id": "V1",
+                "style_id": "kr_manhwa_luxury",
+                "dialogue": "",
+                "video": "assets/clip_01.mp4",
+                "refs": [],
+                "frame_prompt": "",
+                "video_prompt": "she looks up",
+                "seconds": 4.0,
+                "clip_seconds": 5.2,
+            }]}), encoding="utf-8")
+            seen = {}
+            def fake_video(cfg, cfg_path, secrets, **kwargs):
+                kwargs["output"].parent.mkdir(parents=True, exist_ok=True)
+                kwargs["output"].write_bytes(b"video")
+                seen.update(kwargs)
+                return {}
+            with mock.patch.object(mg, "run_video", side_effect=fake_video):
+                mg.run_jobs(self.example, root / "m.json", [], jobs_path=jobs)
+            self.assertEqual(seen["length"], 132)
+
+
 if __name__ == "__main__":
     unittest.main()

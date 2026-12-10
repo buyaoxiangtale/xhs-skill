@@ -22,6 +22,8 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import audit_audio  # noqa: E402
+
 
 class TtsError(RuntimeError):
     """Qwen-Audio TTS request or local wav check failed."""
@@ -303,12 +305,15 @@ def _cast(data: dict) -> dict[str, dict[str, str]]:
 
 
 def assign_lines(data: dict, root: Path, *, key: str, rate: float | None, sample_rate: int, model: str,
-                 overwrite: bool, opener=urlopen) -> list[str]:
+                 overwrite: bool, shot_ids: set[str] | None = None, opener=urlopen) -> list[str]:
     """Write one wav per spoken shot and point that shot at it. Silent shots stay silent."""
     voices = _cast(data)
     written = []
     for shot in data.get("shots") or []:
         if not isinstance(shot, dict):
+            continue
+        shot_id = str(shot.get("id") or "").strip()
+        if shot_ids and shot_id not in shot_ids:
             continue
         line = str(shot.get("subtitle") or "").strip()
         speaker = str(shot.get("speaker") or "").strip()
@@ -354,12 +359,41 @@ def assign_lines(data: dict, root: Path, *, key: str, rate: float | None, sample
     return written
 
 
+def inspect_lines(data: dict, root: Path, *, shot_ids: set[str] | None = None) -> list[dict]:
+    """Audit generated wav files and surface duration or CN/EN mix warnings before video gen."""
+    report = []
+    lang = str(data.get("lang") or "zh").strip().lower()
+    for shot in data.get("shots") or []:
+        if not isinstance(shot, dict):
+            continue
+        shot_id = str(shot.get("id") or "").strip()
+        if shot_ids and shot_id not in shot_ids:
+            continue
+        rel = str(shot.get("audio") or "").strip()
+        if not rel:
+            continue
+        target = root / rel
+        if not target.is_file():
+            continue
+        with wave.open(str(target), "rb") as handle:
+            dur = round(handle.getnframes() / max(1, handle.getframerate()), 3)
+        warnings = list(audit_audio.audit_wav(str(target), expect_speech=True))
+        if dur > 5.85:
+            warnings.append(f"音频实测 {dur:.2f}s，加气口后可能超过 6.0s 上限")
+        line = str(shot.get("subtitle") or "")
+        if lang == "zh" and re.search(r"[A-Za-z]{2,}", line):
+            warnings.append("中文台词含英文词，请先试听确认无中英混读生硬")
+        report.append({"shot_id": shot_id, "audio": rel, "seconds": dur, "warnings": warnings})
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="用阿里云 Qwen-Audio 3.1 为分镜台词生成 16-bit wav")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--rate", type=float, default=None, help="强制语速。省略时用音色表里的 speed")
     parser.add_argument("--sample-rate", type=int, default=24000)
     parser.add_argument("--model", default="", help="cast 没写 model 时的模型。旗舰音色仍走 plus")
+    parser.add_argument("--shot", action="append", default=[], help="只重配指定镜头（可重复或逗号分隔，例如 --shot V5）")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
     key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
@@ -369,14 +403,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.rate is not None and not 0.5 <= args.rate <= 2:
         print("rate 须在 0.5 到 2 之间", file=sys.stderr)
         return 2
+    shot_ids = {item.strip() for raw in args.shot for item in raw.split(",") if item.strip()} or None
     source = args.input.resolve()
     data = json.loads(source.read_text(encoding="utf-8"))
     written = assign_lines(
         data, source.parent, key=key, rate=args.rate, sample_rate=args.sample_rate,
-        model=args.model, overwrite=args.overwrite,
+        model=args.model, overwrite=args.overwrite or bool(shot_ids), shot_ids=shot_ids,
     )
     source.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"audio": written}, ensure_ascii=False))
+    report = inspect_lines(data, source.parent, shot_ids=shot_ids)
+    print(json.dumps({"audio": written, "report": report}, ensure_ascii=False))
     return 0
 
 

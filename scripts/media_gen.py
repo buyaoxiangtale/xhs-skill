@@ -12,6 +12,7 @@ from copy import deepcopy
 from datetime import datetime
 import hashlib
 import json
+import math
 import mimetypes
 import os
 from pathlib import Path
@@ -261,6 +262,20 @@ def patch_edit_workflow(
     wf[out_node]["inputs"]["filename_prefix"] = prefix
     _apply_seed(wf, spec, seed, "7", "seed")
     return {"prompt": wf}
+
+
+def seconds_to_frames(seconds: float, spec: dict[str, Any]) -> int:
+    """Convert target clip seconds into a valid workflow frame count with safety margin."""
+    fps = float(spec.get("fps") or 24)
+    step = max(1, int(spec.get("frame_step") or 4))
+    offset = int(spec.get("frame_offset") or 0)
+    margin = float(spec.get("length_margin_sec", 0.25))
+    min_len = max(1, int(spec.get("min_length") or 32))
+    max_len = max(min_len, int(spec.get("max_length") or 160))
+    raw = math.ceil(max(0.1, float(seconds) + margin) * fps)
+    rem = (raw - offset) % step
+    aligned = raw if rem == 0 else raw + (step - rem)
+    return max(min_len, min(max_len, aligned))
 
 
 def patch_video_workflow(
@@ -1326,9 +1341,12 @@ def run_jobs(
         if video_out.exists() and not overwrite:
             results.append({"shot_id": shot, "step": "video", "status": "skipped", "output": str(video_out)})
             continue
+        spec_vid = ((cfg.get("video") or {}).get("t2v") or {})
+        raw_sec = row.get("clip_seconds") if row.get("clip_seconds") not in (None, "") else row.get("seconds")
+        length = seconds_to_frames(float(raw_sec), spec_vid) if raw_sec not in (None, "") else None
         run_video(
             cfg, cfg_path, secrets, prompt=video_prompt, output=video_out, first_frame=first,
-            last_frame=last_frame, audio=audio_path, seed=video_seed,
+            last_frame=last_frame, audio=audio_path, length=length, seed=video_seed,
             style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
         )
         results.append({"shot_id": shot, "step": "video", "status": "ran", "output": str(video_out)})

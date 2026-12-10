@@ -18,6 +18,7 @@ import wave
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import media_gen as mg  # noqa: E402
+import tts_cosyvoice as tts  # noqa: E402
 
 
 class StoryboardError(ValueError):
@@ -174,6 +175,11 @@ def _cast_ids(data: dict) -> set[str] | None:
         gender = str(row.get("gender") or "").strip().lower()
         if gender and gender not in {"female", "male"}:
             raise StoryboardError(f"cast.{name}.gender 只能是 female 或 male")
+        if gender:
+            profile = tts.voice_catalog().get(voice)
+            actual = str((profile or {}).get("gender") or "").strip().lower()
+            if actual and actual != gender:
+                raise StoryboardError(f"cast.{name} 设定为 {gender}，但音色 {voice} 是 {actual}，禁止跨性别错配")
         names.append(name)
     return set(names)
 
@@ -192,7 +198,7 @@ def _reject_speech_prompt(where: str, prompt: str, spoken: str) -> None:
         raise StoryboardError(f"{where} 的 prompt_video 只写看得见的动作和表情，不要写台词或语音指令")
 
 
-def _chain_cut_starts(cuts: list[dict], seconds: float) -> None:
+def _chain_cut_starts(cuts: list[dict], seconds: float) -> dict[str, float]:
     consumed: dict[str, float] = {}
     for index, cut in enumerate(cuts):
         video = cut.get("video")
@@ -205,6 +211,7 @@ def _chain_cut_starts(cuts: list[dict], seconds: float) -> None:
         start = consumed.get(str(video), 0.0)
         cut["start"] = round(start, 3)
         consumed[str(video)] = start + span
+    return consumed
 
 
 def _resolve_music_drop(raw, seconds: float, cuts: list[dict], where: str):
@@ -495,7 +502,7 @@ def compile_storyboard(
             primary["caption"] = "none"
             primary["subtitle"] = ""
         _apply_motion(shot, cuts, where)
-        _chain_cut_starts(cuts, float(seconds))
+        consumed_videos = _chain_cut_starts(cuts, float(seconds))
         resolved_effects = _resolve_effects(shot.get("effects"), float(seconds), cuts, where)
         if resolved_effects:
             segment["effects"] = resolved_effects
@@ -533,6 +540,8 @@ def compile_storyboard(
         if audio_rel:
             job["audio"] = audio_rel
         job["seconds"] = float(seconds)
+        needed_clip = consumed_videos.get(video, float(seconds))
+        job["clip_seconds"] = round(max(float(seconds), needed_clip), 3)
         jobs.append(job)
 
     _enforce_scene_outfits(shots)

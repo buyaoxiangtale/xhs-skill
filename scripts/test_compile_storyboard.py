@@ -323,5 +323,20 @@ class CompileStoryboardTests(unittest.TestCase):
             cs.compile_storyboard(payload, source=Path("storyboard.json"))
 
 
+
+    def test_compile_rejects_cast_gender_mismatch_and_computes_clip_seconds(self):
+        payload = self.story([
+            {**_shot(1, "medium", 4.0, "签字。"), "speed": 1.3},
+            _shot(2, "close", 2.0, "好。"),
+        ])
+        payload["cast"] = [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_male_young_cold_low"}]
+        with self.assertRaisesRegex(cs.StoryboardError, "禁止跨性别错配"):
+            cs.compile_storyboard(payload, source=Path("storyboard.json"))
+
+        payload["cast"] = [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_female_mature_cold"}]
+        _edit, jobs = cs.compile_storyboard(payload, source=Path("storyboard.json"))
+        self.assertAlmostEqual(jobs["jobs"][0]["clip_seconds"], 5.2, places=2)
+
+
 if __name__ == "__main__":
     unittest.main()

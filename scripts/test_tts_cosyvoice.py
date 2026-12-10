@@ -217,5 +217,36 @@ class TtsCosyVoiceTests(unittest.TestCase):
             self.assertNotIn("Qwen-Audio", tts.performance(tts.voice_catalog()["aliyun_vd_female_mature_cold"]))
 
 
+
+    def test_shot_filter_and_inspect_report(self):
+        wav = _wav_bytes()
+        calls = []
+        def opener(request, timeout=0):
+            calls.append(request.full_url)
+            if request.full_url.endswith("/audio.wav"):
+                return _Response(wav)
+            return _Response(json.dumps({"output": {"audio": {"url": "https://cdn.example/audio.wav"}}}).encode("utf-8"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = {
+                "lang": "zh",
+                "cast": [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_female_mature_cold"}],
+                "shots": [
+                    {"id": "V1", "speaker": "Evelyn", "subtitle": "Adrian 没来。"},
+                    {"id": "V2", "speaker": "Evelyn", "subtitle": "好。"},
+                ],
+            }
+            written = tts.assign_lines(
+                data, root, key="secret-key", rate=None, sample_rate=24000,
+                model="", overwrite=True, shot_ids={"V1"}, opener=opener,
+            )
+            self.assertEqual(written, ["assets/voice_v01.wav"])
+            self.assertEqual(len(calls), 2)
+            report = tts.inspect_lines(data, root, shot_ids={"V1"})
+            self.assertEqual(len(report), 1)
+            self.assertTrue(any("中英混读" in w for w in report[0]["warnings"]))
+
+
 if __name__ == "__main__":
     unittest.main()
