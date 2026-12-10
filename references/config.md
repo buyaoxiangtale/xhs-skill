@@ -4,7 +4,9 @@
 
 全视频分镜使用独立的 `storyboard.json`。重新编译带对白 WAV 的分镜时，`video-edit.json` 的每段会得到相对于剪辑稿的 `audio` 路径、配音原文 `voice_text` 和实测镜长。`promo_pack.py check` 会比较同一段内各刀的字幕与 `voice_text`。旧剪辑稿可重新编译来补齐配音原文。`lip_sync: false` 表示画外音，画面可以按 `speed` 剪辑；`lip_sync: true` 的口型镜须保持原速。
 
-使用秘塔 H3 时，单镜 `video_refs` 是按提示词编号排列的工作目录相对图片路径数组。它从 `storyboard.json` 编译到 `media_jobs.json`，原图直接传给视频模型。`refs` 供 `prompt_frame` 生图使用。单镜可同时填写两组参考，或只用 `video_refs` 并省略 `prompt_frame`。示例见 [storyboard.example.json](../examples/storyboard.example.json)。
+使用秘塔 H3 时，单镜 `video_refs` 是按顺序直传的相对图片路径数组。`refs` 供 `prompt_frame` 生图使用。编号按起始图、各张 `video_refs`、终点图排列，编译会写出 `image_roles` 并检查越界图号。中文视频提示词使用 `video_prefix_zh`。道具的 `appearance` 用于英文提示词，可另填 `appearance_zh` 给秘塔中文视频，缺少时继续沿用原道具描述。批跑只为口型镜上传 WAV，短于 2 秒时上传副本补到 2.1 秒。
+
+`end_frame` 填已有的相对图片路径，`prompt_end_frame` 填动作终点的文字描述，两者二选一。`prompt_end_frame` 需要 `prompt_frame` 或 `last_frame_from` 提供本镜起始图。视频批跑会基于首帧局部编辑生成尾帧。旧分镜的图片路径别名仍可读取，编辑旧分镜时可将路径迁到 `end_frame`。秘塔带音频的口型镜禁用 `last_frame_from` 和尾帧字段。见[分镜示例](../examples/storyboard.example.json)与[提示词及验收流程](prompt-craft.md)。
 
 生成清单会带上 `lip_sync` 与 `clip_audio`。秘塔批量生成按前者区分对口型和画外音，采用独立配音的对白镜须已有 WAV。仅验收本地视频时可用 `promo_pack.py check --video-only`。
 

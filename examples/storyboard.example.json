@@ -22,7 +22,8 @@
   "props": [
     {
       "id": "folder",
-      "appearance": "one cream acquisition folder, no readable text"
+      "appearance": "one cream acquisition folder, no readable text",
+      "appearance_zh": "一只米白色文件夹，封面无可读文字"
     }
   ],
   "shots": [
@@ -30,6 +31,7 @@
       "id": "V1",
       "stage": "story",
       "purpose": "中景交代她在等",
+      "on_screen": "深色长发的女人坐在夜间餐桌旁，手里攥着一只文件夹。",
       "scene_block": "dining_night",
       "shot_size": "medium",
       "seconds": 4.2,
@@ -44,12 +46,31 @@
       "prop_ids": [
         "folder"
       ],
-      "prompt_video": "图片1参考 Evelyn 的五官和发型。图片2参考餐厅和夜间灯光。她坐在餐桌旁，合上文件夹，抬眼看向门口。"
+      "prompt_video": "图片1参考女人的五官和发型。图片2参考餐厅和夜间灯光。她坐在餐桌旁，攥紧文件夹边缘，抬眼看向门口。"
+    },
+    {
+      "id": "V2",
+      "stage": "story",
+      "purpose": "男人只说一句命令",
+      "on_screen": "黑发男人停在桌边，胸口以上近景，眼睛与嘴都在画面内。",
+      "scene_block": "dining_night",
+      "shot_size": "close",
+      "seconds": 1.2,
+      "video": "assets/clip_02.mp4",
+      "speaker": "Adrian",
+      "subtitle": "签字。",
+      "lip_sync": true,
+      "video_refs": [
+        "assets/ref_adrian_face.png",
+        "assets/bg_dining_night.png"
+      ],
+      "prompt_video": "图片1参考男人的五官和发型。图片2参考餐厅灯光。胸口以上近景，眼睛与嘴位于画面中上部。他低头看向桌对面，右侧留空。"
     },
     {
       "id": "V5",
       "stage": "story",
-      "purpose": "局部签字，台词只烧字幕",
+      "purpose": "局部签字，用画外音和字幕",
+      "on_screen": "女人的手握笔在纸上写完最后一笔，画面只看见纸、笔和指尖。",
       "scene_block": "dining_night",
       "shot_size": "detail",
       "seconds": 5.2,
@@ -58,13 +79,14 @@
       "subtitle": "好……这五年的情分，今天两清。",
       "lip_sync": false,
       "refs": [
-        "assets/frame_04_tail.png"
+        "assets/bg_dining_night.png"
       ],
       "prop_ids": [
         "folder"
       ],
-      "prompt_frame": "Her hand holds the pen just above the paper.",
-      "prompt_video": "The pen completes one stroke and the ring is set down. Her mouth stays out of frame."
+      "prompt_frame": "Use the provided reference for the dining-table surface and light. Tight over-table detail, with the hand and pen tip in the upper-middle third. Keep the lower 25% and right 15% uncluttered. She holds the pen tip just above the paper, wrist still. The cream folder lies flat. Warm lamp from camera right, no readable text.",
+      "prompt_end_frame": "The pen tip rests at the end of the final stroke. Keep the paper and cream folder fixed and leave the lower 25% and right 15% uncluttered.",
+      "prompt_video": "图片1锁起手构图。笔尖落在纸上，平稳划完一笔，停在图片2的终点位置。固定机位，背景和暖灯不动。"
     }
   ]
 }

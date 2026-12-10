@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -5,11 +7,92 @@ import unittest
 from unittest.mock import patch
 import wave
 
+from PIL import Image
+
 import metaso_h3 as mh
 import media_gen as mg
 
 
 class MetasoH3Tests(unittest.TestCase):
+    def test_short_lip_sync_wav_is_padded_only_in_the_request(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            face = root / "face.png"
+            face.write_bytes(b"face")
+            audio = root / "short.wav"
+            original_pcm = b"\x11\x22" * 8000
+            with wave.open(str(audio), "wb") as target:
+                target.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                target.writeframes(original_pcm)
+            original_wav = audio.read_bytes()
+            jobs = root / "media_jobs.json"
+            jobs.write_text(json.dumps({"jobs": [{
+                "shot_id": "V1", "style_id": "kr_manhwa_luxury", "video": "clip_01.mp4",
+                "video_prompt": "图片1是人物，她抬眼。", "video_refs": [face.name],
+                "audio": audio.name, "dialogue": "好。", "clip_audio": False,
+                "lip_sync": True, "clip_seconds": 1.15,
+            }]}), encoding="utf-8")
+            cfg = {"video": {"provider": "metaso"}}
+            with patch.object(mg, "_metaso_client") as client, patch.object(mg, "_record_generation"):
+                mg.run_jobs(cfg, root / "private.json", [], jobs_path=jobs)
+                request = client.return_value.generate.call_args.args[0]
+            self.assertEqual(request["duration"], 4)
+            self.assertIn("韩漫二维", request["content"][0]["text"])
+            self.assertIn("『好。』", request["content"][0]["text"])
+            self.assertNotIn("manhwa", request["content"][0]["text"])
+            url = request["content"][-1]["audio_url"]["url"]
+            with wave.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1])), "rb") as uploaded:
+                self.assertEqual(uploaded.getnframes() / uploaded.getframerate(), 2.1)
+                self.assertEqual(uploaded.readframes(8000), original_pcm)
+                self.assertEqual(uploaded.readframes(8800), b"\0\0" * 8800)
+            self.assertEqual(audio.read_bytes(), original_wav)
+
+    def test_voiceover_keeps_first_and_last_frames_with_review_stops(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            audio = root / "short.wav"
+            with wave.open(str(audio), "wb") as target:
+                target.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                target.writeframes(b"\1\1" * 8000)
+            jobs = root / "media_jobs.json"
+            jobs.write_text(json.dumps({"jobs": [{
+                "shot_id": "V1", "style_id": "kr_manhwa_luxury", "video": "clip_01.mp4",
+                "frame_prompt": "A pen hovers above the page.",
+                "prompt_end_frame": "The pen rests to the right of the page.",
+                "video_prompt": "笔尖划过纸面。", "dialogue": "签字。", "audio": audio.name,
+                "lip_sync": False, "clip_audio": False,
+            }]}), encoding="utf-8")
+            cfg = {"video": {"provider": "metaso"}, "image": {"provider": "openai"}}
+            private = root / "private.json"
+            first, end = root / "frame_01.png", root / "frame_01_end.png"
+
+            def save_image(*args, output, **kwargs):
+                Image.new("RGB", (1024, 1536)).save(output)
+
+            with patch.object(mg, "run_t2i", side_effect=save_image) as image, \
+                 patch.object(mg, "run_edit", side_effect=save_image) as edit, \
+                 patch.object(mg, "_metaso_client") as client, patch.object(mg, "_record_generation"):
+                mg.run_jobs(cfg, private, [], jobs_path=jobs, through="first-frame")
+                self.assertTrue(first.is_file())
+                self.assertFalse(end.exists())
+                edit.assert_not_called()
+                mg.run_jobs(cfg, private, [], jobs_path=jobs, through="end-frame")
+                self.assertTrue(end.is_file())
+                self.assertEqual(edit.call_args.kwargs["refs"], [first])
+                self.assertIn("from Image 1", edit.call_args.kwargs["prompt"])
+                self.assertEqual(edit.call_args.kwargs["height"], 1536)
+                client.assert_not_called()
+                mg.run_jobs(cfg, private, [], jobs_path=jobs)
+                image.assert_called_once()
+                edit.assert_called_once()
+                request = client.return_value.generate.call_args.args[0]
+                self.assertEqual([item["role"] for item in request["content"][1:]], ["first_frame", "last_frame"])
+                self.assertFalse(request["generate_audio"])
+                self.assertNotIn("签字。", request["content"][0]["text"])
+                mg.run_jobs(cfg, private, [], jobs_path=jobs, through="end-frame", overwrite=True)
+                image.assert_called_once()
+                self.assertEqual(edit.call_count, 2)
+
     def test_batch_requires_compiled_audio_before_creating_any_missing_frames(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -77,7 +160,7 @@ class MetasoH3Tests(unittest.TestCase):
             jobs.write_text(json.dumps({"jobs": [{
                 "shot_id": "V9", "style_id": "kr_manhwa_luxury", "video": "result.mp4",
                 "video_prompt": "图片1是人物。图片2是场景。", "video_refs": [face.name, scene.name],
-                "audio": audio.name, "dialogue": "再见。", "clip_audio": False,
+                "audio": audio.name, "dialogue": "再见。", "clip_audio": False, "lip_sync": True,
             }]}), encoding="utf-8")
             cfg = {"video": {"provider": "metaso"}}
             with patch.object(mg, "_metaso_client") as client, patch.object(mg, "run_edit") as edit, \

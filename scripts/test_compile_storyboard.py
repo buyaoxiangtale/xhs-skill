@@ -115,6 +115,49 @@ class CompileStoryboardTests(unittest.TestCase):
             self.assertEqual(job["frame_prompt"], "")
             self.assertIn("cream acquisition folder", job["video_prompt"])
 
+    def test_metaso_checks_image_numbers_and_localizes_prop_lock(self):
+        shot = _shot(1, "detail", 2.5)
+        shot.update(
+            video_refs=["assets/ref_face.png"],
+            prompt_end_frame="The pen tip rests at the end of the signature.",
+            prompt_video="图片1锁定起手构图，图片2参考人物，图片3锁定签完的位置。",
+        )
+        story = self.story([shot])
+        story["provider"] = "metaso"
+        story["props"][0]["appearance_zh"] = "米白色文件夹，封面无可读文字"
+        _, jobs = cs.compile_storyboard(story, source=Path("storyboard.json"))
+        job = jobs["jobs"][0]
+        self.assertEqual(job["image_roles"], [
+            {"number": 1, "role": "first_frame", "path": "assets/frame_01.png"},
+            {"number": 2, "role": "reference_image", "path": "assets/ref_face.png"},
+            {"number": 3, "role": "last_frame", "path": "assets/frame_01_end.png"},
+        ])
+        self.assertIn("保持道具一致：米白色", job["video_prompt"])
+        self.assertNotIn("Keep these props", job["video_prompt"])
+        self.assertEqual(job["prompt_end_frame"], shot["prompt_end_frame"])
+        self.assertIn("cream acquisition folder", job["frame_prompt"])
+        shot["prompt_video"] = "抬起她的手。图片4用来参考。"
+        with self.assertRaisesRegex(cs.StoryboardError, "不存在的 图片4.*图片2=assets/ref_face.png"):
+            cs.compile_storyboard(story, source=Path("storyboard.json"))
+
+    def test_static_prompt_and_metaso_continuity_conflicts_fail_early(self):
+        shots = [_shot(1, "medium", 2.5), _shot(2, "close", 2.5, "答应我。", lip=True)]
+        story = self.story(shots)
+        story["provider"] = "metaso"
+        shots[0]["prompt_frame"] = "She grips a pen and then signs."
+        with self.assertRaisesRegex(cs.StoryboardError, "prompt_frame.*and then"):
+            cs.compile_storyboard(story, source=Path("storyboard.json"))
+        shots[0]["prompt_frame"] = "Her pen hovers above the paper, mouth closed."
+        shots[1]["last_frame_from"] = "V1"
+        with self.assertRaisesRegex(cs.StoryboardError, "口型参考.*last_frame_from"):
+            cs.compile_storyboard(story, source=Path("storyboard.json"))
+        shots[1].pop("last_frame_from")
+        shots[1].pop("prompt_frame")
+        shots[1]["video_refs"] = ["assets/ref_face.png"]
+        shots[1]["prompt_end_frame"] = "She looks down at the paper."
+        with self.assertRaisesRegex(cs.StoryboardError, "prompt_end_frame 需要"):
+            cs.compile_storyboard(story, source=Path("storyboard.json"))
+
     def test_blind_timeline_shows_only_what_the_viewer_reads(self):
         line = "好……这五年的情分，今天两清。"
         payload = self.story([
@@ -367,10 +410,16 @@ class CompileStoryboardTests(unittest.TestCase):
         with self.assertRaisesRegex(cs.StoryboardError, "lip_sync"):
             cs.compile_storyboard(self.story([synced]), source=Path("storyboard.json"))
 
+        synced.pop("speed")
+        synced["cuts"] = [{"at": 0, "video": synced["video"], "speed": 1.25, "subtitle": "签字。"}]
+        with self.assertRaisesRegex(cs.StoryboardError, "lip_sync"):
+            cs.compile_storyboard(self.story([synced]), source=Path("storyboard.json"))
+
         plain = _shot(1, "medium", 3.0, "签字。", lip=False)
         plain["speed"] = 1.25
         edit, _jobs = cs.compile_storyboard(self.story([plain]), source=Path("storyboard.json"))
         self.assertEqual(edit["segments"][0]["shots"][0]["speed"], 1.25)
+        self.assertEqual(edit["segments"][0]["music"], 0)
 
 
 if __name__ == "__main__":

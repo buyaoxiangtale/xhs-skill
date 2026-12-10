@@ -757,7 +757,7 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def apply_style_lock(prompt: str, style_id: str | None, *, kind: str) -> str:
+def apply_style_lock(prompt: str, style_id: str | None, *, kind: str, chinese_video: bool = False) -> str:
     """Prepend the work's single style lock. Reject cross-style words in the shot prompt."""
     if not style_id:
         return prompt
@@ -768,6 +768,8 @@ def apply_style_lock(prompt: str, style_id: str | None, *, kind: str) -> str:
     hits = _forbidden_style_hits(prompt, style.get("forbidden_in_prompt") or [])
     if hits:
         raise MediaGenError(f"分镜 Prompt 混入了与画风 {style_id} 冲突的词：{', '.join(hits)}")
+    if kind == "video" and chinese_video:
+        return str(style.get("video_prefix_zh") or "") + prompt
     positive = str(style.get("positive_lock") or "").strip()
     negative = str(style.get("negative_lock") or "").strip()
     if not positive and not negative:
@@ -1232,9 +1234,8 @@ def run_video(
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
     validate_seed(seed)
-    sent = apply_style_lock(prompt, style_id, kind="video")
     if video_provider(cfg) == "metaso":
-        from metaso_h3 import MODEL, build_request
+        from metaso_h3 import MODEL, build_request, is_chinese_prompt
 
         if any(value is not None for value in (width, height, length)):
             raise MediaGenError("秘塔视频使用 --resolution、--duration 与配置中的画面比例")
@@ -1242,13 +1243,13 @@ def run_video(
         context_ir = settings.get("context_ir", True)
         if not isinstance(context_ir, bool):
             raise MediaGenError("video.metaso.context_ir 须为布尔值")
-        if audio is not None and dialogue.strip() and dialogue.strip() not in sent:
-            voice_role = "对白" if lip_sync else "画外音"
-            sent = f"音频1的唯一{voice_role}原文是『{dialogue.strip()}』。\n{sent}"
+        chinese = is_chinese_prompt(prompt)
+        sent = apply_style_lock(prompt, style_id, kind="video", chinese_video=chinese)
         request, sent = build_request(
             sent, first_frame, audio, last_frame, resolution=resolution or settings.get("resolution", "480p"),
             seconds=seconds if seconds is not None else 5, ratio=settings.get("ratio", "9:16"), context_ir=context_ir,
             lip_sync=lip_sync, generate_audio=generate_audio, reference_images=reference_images,
+            chinese=chinese, dialogue=dialogue,
         )
         res = _metaso_client(cfg).generate(request, dest, timeout=timeout)
         kind = "t2v"
@@ -1268,6 +1269,7 @@ def run_video(
         raise MediaGenError("视频多参考图须使用秘塔 H3（--provider metaso）")
     if resolution is not None or seconds is not None:
         raise MediaGenError("--resolution 与 --duration 用于秘塔视频，ComfyUI 请使用帧数和像素尺寸")
+    sent = apply_style_lock(prompt, style_id, kind="video")
     spec = (cfg.get("video") or {}).get("t2v") or {}
     presets = spec.get("presets") or {}
     p_vals = presets.get(preset) or {}
@@ -1381,7 +1383,34 @@ def _frame_output_for(video_rel: str) -> str:
     path = Path(video_rel)
     stem = path.stem
     name = ("frame_" + stem[len("clip_"):] + ".png") if stem.startswith("clip_") else (stem + "_frame.png")
-    return str(path.with_name(name))
+    return path.with_name(name).as_posix()
+
+
+def _end_frame_output_for(video_rel: str) -> str:
+    frame = Path(_frame_output_for(video_rel))
+    return frame.with_name(f"{frame.stem}_end.png").as_posix()
+
+
+def _edit_end_frame(
+    cfg: dict, cfg_path: Path, secrets: list[str], *, first: Path, prompt: str, output: Path, **options,
+) -> None:
+    from PIL import Image
+
+    provider = image_provider(cfg)
+    anchor = "Image 1" if provider == "openai" else "<ref_image_0>"
+    with Image.open(first) as image:
+        width, height = image.size
+    exact_size = (
+        f"{width}x{height}" in OPENAI_SIZES if provider == "openai" else width % 32 == height % 32 == 0
+    )
+    prompt = (
+        f"Keep the exact camera angle, lens framing, background furniture, lighting, hair and outfit from {anchor}. "
+        f"Only update the end-of-action state: {prompt}\nNo camera shift, no new objects, no text."
+    )
+    run_edit(
+        cfg, cfg_path, secrets, refs=[first], prompt=prompt, output=output,
+        width=width if exact_size else None, height=height if exact_size else None, **options,
+    )
 
 
 def run_jobs(
@@ -1394,6 +1423,7 @@ def run_jobs(
     overwrite: bool = False,
     transport=None,
     resolution: str | None = None,
+    through: str = "video",
 ) -> dict[str, Any]:
     """Run media_jobs.json. style_id and dialogue always come from the job, not from the caller."""
     source = jobs_path.resolve()
@@ -1409,22 +1439,30 @@ def run_jobs(
             raise MediaGenError(f"media_jobs 里没有镜头 {shot_id}")
     by_id = {row.get("shot_id"): row for row in rows}
     metaso = video_provider(cfg) == "metaso"
-    from metaso_h3 import IMAGE_TYPES, MAX_IMAGES, _audio_seconds
+    spec = (cfg.get("video") or {}).get("t2v") or {}
+    from metaso_h3 import IMAGE_TYPES, audio_seconds, check_image_numbers, image_inputs
 
     video_refs_by_shot = {}
     for row in selected:
-        if (root / str(row["video"])).is_file() and not overwrite:
+        if through == "video" and (root / str(row["video"])).is_file() and not overwrite:
             continue
         shot = row.get("shot_id")
+        end_prompt = row.get("prompt_end_frame")
+        end_rel = row.get("end_frame")
+        has_first = bool(str(row.get("frame_prompt") or "").strip() or row.get("last_frame_from"))
+        if end_prompt and (end_rel or not has_first):
+            raise MediaGenError(f"{shot} 的 prompt_end_frame 需要首帧，并且不能同时填写 end_frame")
+        if through == "video" and end_prompt and not (metaso or spec.get("last_frame_node")):
+            raise MediaGenError(f"{shot} 的尾帧需要配置 ComfyUI last_frame_node")
+        if through != "first-frame" and end_rel and (metaso or spec.get("last_frame_node")):
+            if not (root / end_rel).is_file():
+                raise MediaGenError(f"{shot} 的 end_frame 不存在：{end_rel}")
         raw_refs = row.get("video_refs", [])
         if not isinstance(raw_refs, list) or any(not isinstance(item, str) or not item.strip() for item in raw_refs):
             raise MediaGenError(f"{shot} 的 video_refs 须为相对图片路径数组")
         if raw_refs:
             if not metaso:
                 raise MediaGenError(f"{shot} 的 video_refs 须使用秘塔 H3（--provider metaso）")
-            has_first = bool(str(row.get("frame_prompt") or "").strip() or row.get("last_frame_from"))
-            if len(raw_refs) + has_first + bool(row.get("end_frame")) > MAX_IMAGES:
-                raise MediaGenError(f"{shot} 的首帧、尾帧和参考图合计最多 {MAX_IMAGES} 张")
             refs = []
             for item in raw_refs:
                 rel = Path(item.strip())
@@ -1440,10 +1478,17 @@ def run_jobs(
         audio = str(row.get("audio") or "").strip()
         if row.get("dialogue") and row.get("clip_audio") is False and not audio:
             raise MediaGenError(f"{shot} 缺少独立配音，配完并重编译后再生成")
-        if audio:
-            if row.get("end_frame"):
-                raise MediaGenError(f"{shot} 的秘塔音频参考不能混用尾帧输入")
-            _audio_seconds(root / audio)
+        if audio and not (root / audio).is_file():
+            raise MediaGenError(f"{shot} 的 audio 不存在：{audio}")
+        uses_audio = bool(audio) and row.get("lip_sync") is True
+        if uses_audio:
+            if end_rel or end_prompt or row.get("last_frame_from"):
+                raise MediaGenError(f"{shot} 的秘塔口型参考不能与 last_frame_from 或尾帧同用，请改为画外音或另切镜头")
+            if not (has_first or raw_refs):
+                raise MediaGenError(f"{shot} 的秘塔口型镜需要首帧或 video_refs")
+            audio_seconds(root / audio, allow_short=True)
+        count = len(image_inputs(has_first, raw_refs, end_rel or end_prompt, has_audio=uses_audio))
+        check_image_numbers(str(row.get("video_prompt") or ""), count)
     results = []
     for row in selected:
         shot = str(row.get("shot_id") or "")
@@ -1455,6 +1500,9 @@ def run_jobs(
         if not video_prompt:
             raise MediaGenError(f"{shot} 缺少 video_prompt")
         video_out = (root / str(row["video"])).resolve()
+        if through == "video" and video_out.is_file() and not overwrite:
+            results.append({"shot_id": shot, "step": "video", "status": "skipped", "output": str(video_out)})
+            continue
         frame_rel = str(row.get("frame") or _frame_output_for(str(row["video"])))
         frame_out = (root / frame_rel).resolve()
         refs = [(root / str(item)).resolve() for item in (row.get("refs") or [])]
@@ -1462,6 +1510,7 @@ def run_jobs(
         complexity = None if "complexity" not in row or row.get("complexity") is None else str(row.get("complexity"))
         frame_seed = _job_seed(row, "frame_seed")
         video_seed = _job_seed(row, "video_seed")
+        refresh_first = overwrite and through != "end-frame"
         tail = None
         if row.get("last_frame_from"):
             prev = by_id.get(row["last_frame_from"])
@@ -1469,7 +1518,7 @@ def run_jobs(
                 raise MediaGenError(f"{shot} 的 last_frame_from 找不到对应镜头")
             prev_video = (root / str(prev["video"])).resolve()
             tail = prev_video.with_name(prev_video.stem + "_tail.png")
-            if tail.exists() and not overwrite:
+            if tail.exists() and not refresh_first:
                 results.append({"shot_id": shot, "step": "tail", "status": "skipped", "output": str(tail)})
             else:
                 extract_frame(prev_video, "tail", tail, overwrite=True)
@@ -1478,60 +1527,74 @@ def run_jobs(
             edit_refs = list(refs)
             if tail is not None and all(path != tail for path in edit_refs):
                 edit_refs.append(tail)
-            if frame_out.exists() and not overwrite:
+            if frame_out.exists() and not refresh_first:
                 results.append({"shot_id": shot, "step": "frame", "status": "skipped", "output": str(frame_out)})
             elif edit_refs:
                 run_edit(
                     cfg, cfg_path, secrets, refs=edit_refs, prompt=frame_prompt, output=frame_out,
-                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite,
+                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=refresh_first,
                     transport=transport, complexity=complexity, seed=frame_seed,
                 )
                 results.append({"shot_id": shot, "step": "frame", "status": "ran", "output": str(frame_out)})
             else:
                 run_t2i(
                     cfg, cfg_path, secrets, prompt=frame_prompt, output=frame_out,
-                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite,
+                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=refresh_first,
                     transport=transport, complexity=complexity, seed=frame_seed,
                 )
                 results.append({"shot_id": shot, "step": "frame", "status": "ran", "output": str(frame_out)})
-        first = frame_out if frame_prompt and frame_out.is_file() else tail
+        first = frame_out if frame_prompt else tail
+        if through == "first-frame":
+            continue
         end_rel = str(row.get("end_frame") or "").strip()
+        end_prompt = str(row.get("prompt_end_frame") or "").strip()
         last_frame = None
-        if end_rel:
-            spec = ((cfg.get("video") or {}).get("t2v") or {})
+        if end_prompt:
+            if first is None or not first.is_file():
+                raise MediaGenError(f"{shot} 缺少用于生成尾帧的首帧")
+            last_frame = root / _end_frame_output_for(str(row["video"]))
+            cached = last_frame.is_file() and last_frame.stat().st_mtime_ns >= first.stat().st_mtime_ns
+            if overwrite or not cached:
+                _edit_end_frame(
+                    cfg, cfg_path, secrets, first=first, prompt=end_prompt, output=last_frame,
+                    style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=True,
+                    transport=transport, complexity=complexity, seed=frame_seed,
+                )
+            results.append({
+                "shot_id": shot, "step": "end_frame", "status": "skipped" if cached and not overwrite else "ran",
+                "output": str(last_frame),
+            })
+        elif end_rel:
             if metaso or spec.get("last_frame_node"):
                 last_frame = (root / end_rel).resolve()
                 if not last_frame.is_file():
                     raise MediaGenError(f"{shot} 的 end_frame 不存在：{last_frame.name}")
             else:
                 results.append({"shot_id": shot, "step": "end_frame", "status": "skipped", "reason": "未配置 last_frame_node"})
+        if through == "end-frame":
+            continue
         audio_rel = str(row.get("audio") or "").strip()
         audio_path = None
-        if audio_rel:
-            spec = ((cfg.get("video") or {}).get("t2v") or {})
+        lip_sync = row.get("lip_sync") is True
+        if audio_rel and (not metaso or lip_sync):
             if metaso or spec.get("audio_node"):
                 audio_path = (root / audio_rel).resolve()
                 if not audio_path.is_file():
                     raise MediaGenError(f"{shot} 的 audio 不存在：{audio_path.name}")
             else:
                 results.append({"shot_id": shot, "step": "audio", "status": "skipped", "reason": "未配置 audio_node"})
-        if video_out.exists() and not overwrite:
-            results.append({"shot_id": shot, "step": "video", "status": "skipped", "output": str(video_out)})
-            continue
-        spec_vid = ((cfg.get("video") or {}).get("t2v") or {})
         raw_sec = row.get("clip_seconds") if row.get("clip_seconds") not in (None, "") else row.get("seconds")
         length = None
         video_options = {"resolution": resolution}
         if metaso:
-            video_options.update(lip_sync=row.get("lip_sync", True),
-                                 generate_audio=bool(audio_path or dialogue or row.get("clip_audio")))
+            video_options.update(lip_sync=lip_sync, generate_audio=bool(audio_path or row.get("clip_audio")))
         if shot in video_refs_by_shot:
             video_options["reference_images"] = video_refs_by_shot[shot]
         if raw_sec not in (None, ""):
             if metaso:
                 video_options["seconds"] = float(raw_sec)
             else:
-                length = seconds_to_frames(float(raw_sec), spec_vid)
+                length = seconds_to_frames(float(raw_sec), spec)
         run_video(
             cfg, cfg_path, secrets, prompt=video_prompt, output=video_out, first_frame=first,
             last_frame=last_frame, audio=audio_path, length=length, seed=video_seed,
@@ -1621,12 +1684,14 @@ def main(argv: list[str] | None = None) -> int:
     p_audit.add_argument("--output", type=Path, required=True)
     p_audit.add_argument("--overwrite", action="store_true")
 
-    p_jobs = sub.add_parser("run-jobs", help="按 media_jobs.json 生成首帧和视频，并透传 style_id 与 dialogue")
+    p_jobs = sub.add_parser("run-jobs", help="按 media_jobs.json 生成首帧、尾帧和视频")
     p_jobs.add_argument("--jobs", type=Path, required=True)
     p_jobs.add_argument("--shot", help="只重跑一个镜头，例如 V5")
     p_jobs.add_argument("--overwrite", action="store_true")
     p_jobs.add_argument("--provider", choices=["comfyui", "metaso"])
     p_jobs.add_argument("--resolution", help="秘塔 H3 分辨率覆盖")
+    p_jobs.add_argument("--through", choices=["first-frame", "end-frame", "video"], default="video",
+                        help="只做到首帧、做到尾帧，或继续生成视频")
 
     args = parser.parse_args(argv)
     try:
@@ -1661,7 +1726,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "run-jobs":
             res = run_jobs(
                 cfg, cfg_path, secrets, jobs_path=args.jobs, shot_id=args.shot,
-                overwrite=args.overwrite, resolution=args.resolution,
+                overwrite=args.overwrite, resolution=args.resolution, through=args.through,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0

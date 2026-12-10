@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -25,6 +26,10 @@ RESOLUTIONS = ("480p", "512p", "768P", "1080p", "2K")
 IN_PROGRESS = {"processing", "queued", "running"}
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 MAX_IMAGES = 9
+MIN_AUDIO_SECONDS = 2
+PADDED_AUDIO_SECONDS = 2.1
+_IMAGE_NUMBER_RE = re.compile(r"图片\s*(\d+)|<Picture\s+(\d+)>", re.IGNORECASE)
+_HAN_RE = re.compile(r"[\u3400-\u9fff]")
 
 
 class MetasoError(ValueError):
@@ -38,21 +43,69 @@ def _media(kind: str, role: str, path: Path, content_type: str, limit_mib: int) 
     return {"type": kind, kind: {"url": url}, "role": role}
 
 
-def _audio_seconds(path: Path) -> float:
+def is_chinese_prompt(prompt: str) -> bool:
+    return bool(_HAN_RE.search(prompt))
+
+
+def image_inputs(first, refs, last, *, has_audio: bool) -> list[tuple]:
+    """The request and its storyboard map must use the same order and roles."""
+    inputs = [(first, "reference_image" if has_audio else "first_frame")]
+    inputs.extend((ref, "reference_image") for ref in refs)
+    inputs.append((last, "last_frame"))
+    images = [(path, role) for path, role in inputs if path]
+    if len(images) > MAX_IMAGES:
+        raise MetasoError(f"秘塔 H3 首帧、尾帧和参考图合计最多 {MAX_IMAGES} 张")
+    return images
+
+
+def check_image_numbers(prompt: str, count: int) -> set[int]:
+    numbers = {int(zh or tag) for zh, tag in _IMAGE_NUMBER_RE.findall(prompt)}
+    invalid = sorted(number for number in numbers if not 1 <= number <= count)
+    if invalid:
+        listed = "、".join(f"图片{number}" for number in invalid)
+        raise MetasoError(f"prompt_video 引用了不存在的 {listed}，实际共 {count} 张图片")
+    return numbers
+
+
+def audio_seconds(path: Path, *, allow_short: bool = False) -> float:
     try:
         with wave.open(str(path), "rb") as source:
             seconds = source.getnframes() / source.getframerate()
     except (OSError, EOFError, wave.Error) as exc:
         raise MetasoError(f"无法读取配音 WAV：{path.name}") from exc
-    if not 2 <= seconds <= 15:
+    lower = 0 if allow_short else MIN_AUDIO_SECONDS
+    if not 0 < seconds <= 15 or seconds < lower:
         raise MetasoError(f"{path.name} 为 {seconds:.2f}s，秘塔音频参考须在 2–15 秒")
     return seconds
+
+
+def _audio_input(path: Path, *, pad_short: bool) -> tuple[dict, float]:
+    seconds = audio_seconds(path, allow_short=pad_short)
+    if seconds >= MIN_AUDIO_SECONDS:
+        return _media("audio_url", "reference_audio", path, "audio/wav", 15), seconds
+    with wave.open(str(path), "rb") as source:
+        params = source.getparams()
+        raw = source.readframes(params.nframes)
+    frame_size = params.nchannels * params.sampwidth
+    if len(raw) != params.nframes * frame_size:
+        raise MetasoError(f"配音 WAV 数据不完整：{path.name}")
+    padded_frames = math.ceil(PADDED_AUDIO_SECONDS * params.framerate)
+    silence = b"\x80" if params.sampwidth == 1 else b"\0"
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as target:
+        target.setparams(params)
+        target.writeframes(raw + silence * ((padded_frames - params.nframes) * frame_size))
+    if buffer.getbuffer().nbytes > 15 * 1024 * 1024:
+        raise MetasoError(f"{path.name} 补齐后超过 15 MiB")
+    url = "data:audio/wav;base64," + base64.b64encode(buffer.getbuffer()).decode("ascii")
+    return {"type": "audio_url", "audio_url": {"url": url}, "role": "reference_audio"}, padded_frames / params.framerate
 
 
 def build_request(prompt: str, image: Path | None, audio: Path | None, last_frame: Path | None,
                   *, resolution: str, seconds: float, ratio: str, context_ir: bool = True,
                   lip_sync: bool = True, generate_audio: bool = True,
-                  reference_images: list[Path] | None = None) -> tuple[dict, str]:
+                  reference_images: list[Path] | None = None,
+                  chinese: bool | None = None, dialogue: str = "") -> tuple[dict, str]:
     if resolution not in RESOLUTIONS:
         raise MetasoError(f"秘塔分辨率须为 {', '.join(RESOLUTIONS)} 之一")
     if ratio not in {"9:16", "16:9", "21:9", "4:3", "1:1", "3:4", "adaptive"}:
@@ -60,34 +113,47 @@ def build_request(prompt: str, image: Path | None, audio: Path | None, last_fram
     if not math.isfinite(seconds) or seconds <= 0:
         raise MetasoError("视频时长须为有限的正数")
     refs = reference_images or []
-    if len(refs) + (image is not None) + (last_frame is not None) > MAX_IMAGES:
-        raise MetasoError(f"秘塔 H3 首帧、尾帧和参考图合计最多 {MAX_IMAGES} 张")
+    images = image_inputs(image, refs, last_frame, has_audio=audio is not None)
+    check_image_numbers(prompt, len(images))
     if audio and (not (image or refs) or last_frame):
         raise MetasoError("参考音频需要参考图，秘塔 H3 的首尾帧模式不能混用音频")
+    audio_item = None
     if audio:
-        seconds = max(seconds, _audio_seconds(audio))
-        performance = (
-            "角色以普通话对口型，口型逐字跟随原音频。对白结束后保持安静，画面不出现文字。"
-            if lip_sync else "音频1是画外音。镜头中的人物只做无声反应，画面里没有角色开口或做口型，画面不出现文字。"
-        )
-        image_direction = "以图片1（<Picture 1>）为角色、构图、场景和画风参考。" if image and not refs else ""
-        prompt = (image_direction + "完整沿用音频1（<Audio 1>）作为唯一对白音轨，保留词句、停顿和时间轴。"
-                  + performance + "\n" + prompt)
+        audio_item, upload_seconds = _audio_input(audio, pad_short=lip_sync)
+        seconds = max(seconds, upload_seconds)
+        use_chinese = is_chinese_prompt(prompt) if chinese is None else chinese
+        if use_chinese:
+            image_direction = "以图片1为角色、构图、场景和画风参考。" if image and not refs else ""
+            performance = (
+                "角色逐字跟随原音频对口型，对白结束后保持安静，画面不出现文字。"
+                if lip_sync else "音频1是画外音。人物只做无声反应，嘴部保持静止，画面不出现文字。"
+            )
+            direction = "完整沿用音频1（<Audio 1>）为唯一人声音轨，保留词句、停顿和时间轴。"
+        else:
+            image_direction = "Use <Picture 1> for identity, composition, setting, and style. " if image and not refs else ""
+            performance = (
+                "Match the mouth to the spoken line and hold it still after the line ends. No on-screen text."
+                if lip_sync else "Use the line as voiceover. Keep the character's mouth still. No on-screen text."
+            )
+            direction = "Use <Audio 1> as the only voice track and preserve its words, pauses, and timing. "
+        spoken = dialogue.strip()
+        if spoken:
+            role = ("对白" if lip_sync else "画外音") if use_chinese else ("dialogue" if lip_sync else "voiceover")
+            transcript = f"音频1的{role}原文是『{spoken}』。" if use_chinese else f'The {role} is “{spoken}”.'
+            if transcript not in prompt:
+                prompt = transcript + "\n" + prompt
+        prompt = image_direction + direction + performance + "\n" + prompt
     duration = max(4, math.ceil(seconds))
     if duration > (15 if resolution == "2K" else 30):
         raise MetasoError(f"秘塔 H3 {resolution} 不支持 {duration} 秒输出")
     content = [{"type": "text", "text": prompt}]
-    images = [(image, "reference_image" if audio else "first_frame")]
-    images.extend((ref, "reference_image") for ref in refs)
-    images.append((last_frame, "last_frame"))
     for path, role in images:
-        if path:
-            content_type = IMAGE_TYPES.get(path.suffix.lower())
-            if not content_type:
-                raise MetasoError(f"{path.name} 须为 PNG、JPG 或 WebP")
-            content.append(_media("image_url", role, path, content_type, 30))
-    if audio:
-        content.append(_media("audio_url", "reference_audio", audio, "audio/wav", 15))
+        content_type = IMAGE_TYPES.get(path.suffix.lower())
+        if not content_type:
+            raise MetasoError(f"{path.name} 须为 PNG、JPG 或 WebP")
+        content.append(_media("image_url", role, path, content_type, 30))
+    if audio_item:
+        content.append(audio_item)
     return {
         "model": MODEL, "content": content, "resolution": resolution, "duration": duration,
         "ratio": ratio, "fast_mode": False, "generate_audio": generate_audio, "context_ir_enabled": context_ir,

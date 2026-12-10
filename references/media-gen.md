@@ -24,7 +24,8 @@ python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso
 
 - 普通参考图传作 `reference_image`。图片编号按 `--first-frame`、各 `--ref`、`--last-frame` 的顺序。三类图合计最多 9 张。只放当前镜头用得到的图，通常每项用途选一张清楚的参考。
 - 带 WAV 时，用 `reference_audio`，音频须在 2–15 秒。若同时给了 `--first-frame`，该图以图片1作为构图参考，H3 会重新构图。`--last-frame` 适用于无音频参考的请求。需要明确控制一张起始或终点画面时，可以用首帧或尾帧搭配人物参考图，把配音留到剪辑。
-- 批量制作时把直传图写到单镜 `video_refs`。仅用这些图生成时可省略 `prompt_frame`。要先构图并保留角色定妆图作为额外参考时，可同时写 `prompt_frame`、`refs` 和 `video_refs`。`run-jobs` 使用清单里的 `audio` 和 `clip_seconds`，时长向上取整且至少 4 秒。逐镜核对台词与口型，必要时在剪辑里对齐后使用原始 WAV。
+- 批跑只为口型镜（`lip_sync: true`）上传配音。短于 2 秒的口型 WAV 在请求中垫尾到 2.1 秒。画外音镜照常把原 WAV 加进剪辑，秘塔默认只生成画面。生成素材按 `clip_seconds` 和上传音频的时长向上取整，至少 4 秒。
+- 批量制作的直传图写到单镜 `video_refs`。可以同时使用 `prompt_frame`、生图 `refs` 和视频 `video_refs`，逐镜看 `media_jobs.json` 的 `image_roles`。需要强制续接或锁动作终点时，用画外音。`prompt_end_frame` 的工作方式和分步验收命令见[出图与首尾帧规范](prompt-craft.md)。
 
 输出旁的 `*.metaso.json` 记录异步任务 ID 和用量。因断线或轮询超时需要恢复时，用原命令、原素材和同一输出路径继续。测试新分辨率时用新的输出文件名。生成视频和提示词账本保存至本地。[秘塔 H3 API 文档](https://metaso.cn/minimax-h3/api-docs)
 

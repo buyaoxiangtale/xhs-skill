@@ -18,6 +18,7 @@ import wave
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import media_gen as mg  # noqa: E402
+import metaso_h3 as mh  # noqa: E402
 import tts_cosyvoice as tts  # noqa: E402
 
 
@@ -47,6 +48,12 @@ _SPEECH_PROMPT_RE = re.compile(
     r"lip[- ]?sync|画外音|不要说话|配音|台词|voiceover|voice over|\bsays\b|\bsaid\b|narration",
     re.IGNORECASE,
 )
+_FRAME_PROCESS_RE = re.compile(
+    r"\b(?:while speaking|and then|continues? to|starts? (?:to speak|speaking)|"
+    r"is (?:speaking|signing|talking))\b|"
+    r"正在(?:签字|签名|说话|开口|放下|摘下)|边说边|一边[^。；]{0,16}一边|继续(?:说|签|开口)|然后|随后",
+    re.IGNORECASE,
+)
 
 
 def _need_str(row: dict, key: str, where: str) -> str:
@@ -73,6 +80,49 @@ def _safe_relative(raw: str, where: str, suffixes: set[str] | None = None) -> st
 def _tail_rel(video_rel: str) -> str:
     path = Path(video_rel)
     return path.with_name(path.stem + "_tail.png").as_posix()
+
+
+def _frame_prompt(shot: dict, key: str, where: str) -> str:
+    raw = shot.get(key)
+    if raw in (None, ""):
+        return ""
+    if not isinstance(raw, str):
+        raise StoryboardError(f"{where}.{key} 必须是字符串")
+    return raw.strip()
+
+
+def _end_frame_inputs(shot: dict, where: str, root: Path) -> tuple[str, str]:
+    prompt = _frame_prompt(shot, "prompt_end_frame", where)
+    end = _frame_prompt(shot, "end_frame", where)
+    # Recognize the old path alias when the value is a path or names an existing image.
+    candidate = prompt.replace("\\", "/")
+    if Path(candidate).suffix.lower() in _IMAGE_SUFFIXES and (
+        not re.search(r"\s", candidate)
+        or re.fullmatch(r"[^/\s]+/[^\n]+", candidate)
+        or end == prompt
+        or (root / candidate).is_file()
+    ):
+        if end and _safe_relative(end, f"{where}.end_frame") != _safe_relative(prompt, f"{where}.prompt_end_frame"):
+            raise StoryboardError(f"{where} 的 end_frame 与旧版 prompt_end_frame 路径不一致")
+        end, prompt = end or prompt, ""
+    if end and prompt:
+        raise StoryboardError(f"{where} 的 end_frame 与 prompt_end_frame 只能二选一")
+    return (_safe_relative(end, f"{where}.end_frame", _IMAGE_SUFFIXES) if end else ""), prompt
+
+
+def _metaso_image_roles(
+    where: str, prompt: str, first: str, refs: list[str], end: str, *, has_audio: bool,
+) -> tuple[list[dict], set[int]]:
+    try:
+        inputs = mh.image_inputs(first, refs, end, has_audio=has_audio)
+        numbers = mh.check_image_numbers(prompt, len(inputs))
+    except mh.MetasoError as exc:
+        mapping = "、".join(f"图片{i}={rel}" for i, rel in enumerate(filter(None, [first, *refs, end]), 1))
+        raise StoryboardError(f"{where} {exc}。实际图号 {mapping or '无'}") from exc
+    return [
+        {"number": i, "role": role, "path": path}
+        for i, (path, role) in enumerate(inputs, 1)
+    ], numbers
 
 
 def _spoken_char_count(text: str) -> int:
@@ -297,10 +347,6 @@ def _apply_motion(shot: dict, cuts: list[dict], where: str) -> None:
     if speed not in (None, ""):
         if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 1 <= float(speed) <= 1.5:
             raise StoryboardError(f"{where}.speed 必须在 1 到 1.5 之间")
-        if float(speed) > 1.0 and _picture_follows_lips(shot):
-            raise StoryboardError(
-                f"{where} 开了 lip_sync，禁止设置 speed > 1.0，否则画面加速后口型会与原声错位"
-            )
         for cut in cuts:
             cut["speed"] = float(speed)
     motion = shot.get("motion")
@@ -309,7 +355,13 @@ def _apply_motion(shot: dict, cuts: list[dict], where: str) -> None:
     if motion == "shake":
         for cut in cuts:
             cut["motion"] = "shake"
+    follows_lips = _picture_follows_lips(shot)
     for cut in cuts:
+        cut_speed = cut.get("speed", 1)
+        if follows_lips and isinstance(cut_speed, (int, float)) and cut_speed > 1:
+            raise StoryboardError(
+                f"{where} 开了 lip_sync，镜头和 cuts 都禁止设置 speed > 1.0，否则画面会与口型错位"
+            )
         transition = cut.get("transition", shot.get("transition") or "none")
         if transition not in _TRANSITIONS:
             raise StoryboardError(f"{where}.transition 不支持 {transition}")
@@ -372,6 +424,7 @@ def compile_storyboard(
     source: Path,
     check_refs: bool = False,
     hint_missing_refs: bool = False,
+    hint_prompts: bool = False,
 ) -> tuple[dict, dict]:
     if not isinstance(data, dict):
         raise StoryboardError("storyboard.json 根必须是对象")
@@ -385,7 +438,12 @@ def compile_storyboard(
     for prop_id, prop in props.items():
         if not isinstance(prop_id, str) or not isinstance(prop, dict) or not str(prop.get("appearance") or "").strip():
             raise StoryboardError("每个 prop 都要有 id 和 appearance")
+        if "appearance_zh" in prop and (
+            not isinstance(prop["appearance_zh"], str) or not prop["appearance_zh"].strip()
+        ):
+            raise StoryboardError(f"道具 {prop_id} 的 appearance_zh 必须是非空字符串")
     cast_ids = _cast_ids(data)
+    provider = data.get("provider") or "comfyui"
 
     lip_sync = 0
     previous_size = None
@@ -463,11 +521,35 @@ def compile_storyboard(
         for rel in video_refs:
             if not (source.parent / rel).is_file():
                 missing_refs.append(f"{shot_id} {rel}")
-        end_raw = shot.get("end_frame") or shot.get("prompt_end_frame") or ""
-        if shot.get("end_frame") not in (None, "") and shot.get("prompt_end_frame") not in (None, ""):
-            if str(shot.get("end_frame")).strip() != str(shot.get("prompt_end_frame")).strip():
-                raise StoryboardError(f"{where} 的 end_frame 与 prompt_end_frame 不一致")
-        end_frame = _safe_relative(str(end_raw), f"{where}.end_frame", _IMAGE_SUFFIXES) if str(end_raw or "").strip() else ""
+        frame_prompt = _frame_prompt(shot, "prompt_frame", where)
+        process = _FRAME_PROCESS_RE.search(frame_prompt)
+        if process:
+            raise StoryboardError(f"{where}.prompt_frame 只写静止的起手状态，发现过程词「{process.group()}」")
+        end_frame, end_prompt = _end_frame_inputs(shot, where, source.parent)
+        first_image = mg._frame_output_for(video) if frame_prompt else tail_rel
+        if end_prompt and not first_image:
+            raise StoryboardError(f"{where}.prompt_end_frame 需要本镜 prompt_frame 或 last_frame_from 提供首帧")
+        if end_frame and not (source.parent / end_frame).is_file():
+            missing_refs.append(f"{shot_id} {end_frame}")
+        metaso_roles = []
+        if provider == "metaso" or video_refs:
+            audio_reference = shot.get("lip_sync") is True and bool(audio_rel or spoken)
+            if audio_reference and (end_frame or end_prompt or last_from):
+                raise StoryboardError(
+                    f"{where} 的秘塔口型参考不能用 last_frame_from、end_frame 或 prompt_end_frame 锁帧。"
+                    "用 lip_sync: false 做画外音，或把口型安排到独立镜头"
+                )
+            if audio_reference and not (first_image or video_refs):
+                raise StoryboardError(f"{where} 的秘塔口型镜需要 prompt_frame 或 video_refs")
+            end_image = mg._end_frame_output_for(video) if end_prompt else end_frame
+            metaso_roles, numbers = _metaso_image_roles(
+                where, video_prompt, first_image, video_refs, end_image, has_audio=audio_reference,
+            )
+            if hint_prompts and first_image and video_refs:
+                mapping = "、".join(f"图片{item['number']}={item['path']}" for item in metaso_roles)
+                missing = "、".join(f"图片{i}" for i in range(2, len(video_refs) + 2) if i not in numbers)
+                tip = f"。建议在 prompt_video 说明 {missing} 的职责" if missing else ""
+                print(f"提示：{shot_id} 实际图号 {mapping}{tip}", file=sys.stderr)
         complexity = shot.get("complexity", "")
         if complexity not in (None, ""):
             if not isinstance(complexity, str) or not complexity.strip():
@@ -505,7 +587,7 @@ def compile_storyboard(
             "stage": stage,
             "purpose": purpose,
             "seconds": float(seconds),
-            "music": shot.get("music", 0.5),
+            "music": shot.get("music", 0.5 if data.get("music") else 0),
             "shots": cuts,
         }
         if audio_rel:
@@ -533,13 +615,20 @@ def compile_storyboard(
         segments.append(segment)
 
         prop_notes = []
+        zh_notes = []
+        chinese_video = (provider == "metaso" or bool(video_refs)) and mh.is_chinese_prompt(video_prompt)
         for prop_id in shot.get("prop_ids") or []:
             prop = props.get(prop_id)
             if prop is None:
                 raise StoryboardError(f"{where} 引用了未定义道具 {prop_id}")
             prop_notes.append(f"{prop_id}: {prop['appearance']}")
+            if chinese_video:
+                appearance = str(prop.get("appearance_zh") or prop["appearance"]).strip()
+                zh_notes.append(appearance)
+                if hint_prompts and not mh.is_chinese_prompt(appearance):
+                    print(f"提示：{shot_id} 的道具 {prop_id} 建议补 appearance_zh", file=sys.stderr)
         prop_line = (" Keep these props exactly: " + "; ".join(prop_notes) + ".") if prop_notes else ""
-        frame_prompt = shot.get("prompt_frame") or ""
+        video_prop_line = ("\n保持道具一致：" + "；".join(zh_notes) + "。") if zh_notes else prop_line
         job = {
             "shot_id": shot_id,
             "style_id": style_id,
@@ -549,8 +638,8 @@ def compile_storyboard(
             "clip_audio": any(cut.get("clip_audio") for cut in cuts),
             "video": video,
             "refs": refs,
-            "frame_prompt": "" if video_refs and not frame_prompt.strip() else frame_prompt + prop_line,
-            "video_prompt": video_prompt + prop_line,
+            "frame_prompt": frame_prompt + prop_line if frame_prompt else "",
+            "video_prompt": video_prompt + video_prop_line,
             "last_frame_from": last_from,
         }
         if complexity:
@@ -563,6 +652,10 @@ def compile_storyboard(
             job["video_seed"] = video_seed
         if end_frame:
             job["end_frame"] = end_frame
+        if end_prompt:
+            job["prompt_end_frame"] = end_prompt
+        if metaso_roles:
+            job["image_roles"] = metaso_roles
         if audio_rel:
             job["audio"] = audio_rel
         job["seconds"] = float(seconds)
@@ -596,7 +689,7 @@ def compile_storyboard(
     media_jobs = {
         "source": source.name,
         "style_id": style_id,
-        "provider": data.get("provider") or "comfyui",
+        "provider": provider,
         "props": list(props.values()),
         "jobs": jobs,
     }
@@ -710,6 +803,7 @@ def main(argv: list[str] | None = None) -> int:
         data = json.loads(source.read_text(encoding="utf-8-sig"))
         edit, jobs = compile_storyboard(
             data, source=source, check_refs=args.check_refs, hint_missing_refs=not args.check_refs,
+            hint_prompts=True,
         )
     except (OSError, json.JSONDecodeError, StoryboardError, mg.MediaGenError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
