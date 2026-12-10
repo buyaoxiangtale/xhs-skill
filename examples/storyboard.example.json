@@ -5,6 +5,9 @@
   "lang": "zh",
   "accent": "#d4b88c",
   "comment_seed": "如果是你，这一步会选哪个？",
+  "cast": [
+    {"id": "Evelyn", "voice_id": "zh_female_cold"}
+  ],
   "props": [
     {"id": "folder", "appearance": "one cream acquisition folder, no readable text"}
   ],
@@ -13,6 +16,7 @@
       "id": "V1",
       "stage": "story",
       "purpose": "中景交代她在等",
+      "scene_block": "dining_night",
       "shot_size": "medium",
       "seconds": 4.2,
       "video": "assets/clip_01.mp4",
@@ -27,7 +31,8 @@
     {
       "id": "V5",
       "stage": "story",
-      "purpose": "局部签字，台词用画外音",
+      "purpose": "局部签字，台词只烧字幕",
+      "scene_block": "dining_night",
       "shot_size": "detail",
       "seconds": 5.2,
       "video": "assets/clip_05.mp4",
@@ -37,7 +42,7 @@
       "refs": ["assets/frame_04_tail.png"],
       "prop_ids": ["folder"],
       "prompt_frame": "Her hand holds the pen just above the paper.",
-      "prompt_video": "The pen completes one stroke and the ring is set down. She says in Mandarin Chinese: 「好……这五年的情分，今天两清。」"
+      "prompt_video": "The pen completes one stroke and the ring is set down. Her mouth stays out of frame."
     }
   ]
 }

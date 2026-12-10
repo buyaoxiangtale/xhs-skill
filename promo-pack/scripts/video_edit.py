@@ -7,7 +7,7 @@ import math
 import subprocess
 from tempfile import TemporaryFile
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 import sfx
 from render import get_font, wrap
@@ -83,6 +83,21 @@ def _parse_cta_card(raw, where):
     }
 
 
+def _continue_same_clip(cuts, seconds):
+    """Keep a later cut of the same file from playing earlier than the previous cut ended."""
+    consumed = {}
+    for index, cut in enumerate(cuts):
+        video = cut.get("video")
+        if not video:
+            continue
+        nxt = cuts[index + 1]["at"] if index + 1 < len(cuts) else 1.0
+        span = max(0.0, (nxt - cut["at"]) * seconds)
+        previous = consumed.get(video)
+        if previous is not None and cut["start"] + 0.02 < previous:
+            cut["start"] = round(previous, 3)
+        consumed[video] = cut["start"] + span
+
+
 def read_edit(path, pack):
     """Resolve local media, preserve exact dialogue and version the authored edit."""
     content = path.read_bytes()
@@ -121,7 +136,10 @@ def read_edit(path, pack):
     for i, segment in enumerate(segments, 1):
         where = f"段 {i}"
         fields(segment, {"scene", "purpose", "seconds", "tail", "music", "effects", "shots", "stage",
-                         "audio_lead_in", "audio_tail"}, where)
+                         "audio_lead_in", "audio_tail", "music_drop"}, where)
+        music_drop = segment.get("music_drop", False)
+        if not isinstance(music_drop, bool):
+            raise ValueError(f"{where}.music_drop 须为布尔值")
         stage = segment.get("stage")
         if stage is not None and stage not in {"hook", "story", "choice", "be", "be1", "be2", "rewrite", "cta"}:
             raise ValueError(f"{where}.stage 仅支持 hook / story / choice / be / be1 / be2 / rewrite / cta")
@@ -165,7 +183,8 @@ def read_edit(path, pack):
         for shot in shots:
             fields(shot, {"at", "image", "video", "start", "camera", "caption", "headline", "fade",
                           "context_hook", "stamp", "rewind_label", "rewrite_box", "transition",
-                          "clip_audio", "clip_gain", "subtitle", "speaker", "choice_overlay", "cta_card"}, where)
+                          "clip_audio", "clip_gain", "subtitle", "speaker", "choice_overlay", "cta_card",
+                          "speed", "motion"}, where)
             at = number(shot.get("at", 0), 0, .99, f"{where}.at")
             if (not cuts and at != 0) or (cuts and at <= cuts[-1]["at"]):
                 raise ValueError(f"{where} 首镜从 0 开始，后续画面切点须严格递增")
@@ -208,8 +227,12 @@ def read_edit(path, pack):
                 for value, limits in zip(point, ((0, 1), (0, 1), (1, 3))):
                     number(value, *limits, f"{where}.camera")
             transition = shot.get("transition", "none")
-            if transition not in {"none", "flash_white", "rewind"}:
-                raise ValueError(f"{where}.transition 仅支持 none / flash_white / rewind")
+            if transition not in {"none", "flash_white", "rewind", "flash_black", "whip_pan"}:
+                raise ValueError(f"{where}.transition 仅支持 none / flash_white / flash_black / whip_pan / rewind")
+            speed = number(shot.get("speed", 1), 1, 1.5, f"{where}.speed")
+            motion = shot.get("motion", "none")
+            if motion not in {"none", "shake"}:
+                raise ValueError(f"{where}.motion 仅支持 none / shake")
             stamp = shot.get("stamp")
             if stamp is not None:
                 fields(stamp, {"badge", "title", "tone"}, f"{where}.stamp")
@@ -234,11 +257,14 @@ def read_edit(path, pack):
                          "context_hook": shot.get("context_hook", ""),
                          "stamp": stamp, "rewind_label": rewind_label,
                          "rewrite_box": rewrite_box, "choice_overlay": choice_overlay,
-                         "cta_card": cta_card, "transition": transition})
+                         "cta_card": cta_card, "transition": transition,
+                         "speed": speed, "motion": motion})
+        _continue_same_clip(cuts, seconds)
         result.append({**origin, "kind": "edit", "scene": index, "purpose": purpose, "stage": stage,
                        "audio": voice["path"] if voice else None, "voice_text": voice["text"] if voice else "",
                        "seconds": seconds, "tail": tail, "music_level": bed, "effects": effects, "cuts": cuts,
-                       "audio_lead_in": audio_lead_in, "audio_tail": audio_tail})
+                       "audio_lead_in": audio_lead_in, "audio_tail": audio_tail,
+                       "music_drop": music_drop})
     for target, stream in sorted(assets):
         if stream == "image":
             with Image.open(target) as im:
@@ -386,6 +412,7 @@ def compose_audio(shots, counts, fps, music, tmp):
             args += ["-i", cue["path"]]
             filters.append(f"[{in_idx}:a]volume={cue['gain']},adelay={round(cue['at'] * 1000)}:all=1[a{in_idx}]")
             lanes.append(f"[a{in_idx}]")
+        bed_label = None
         if music and shot["music_level"] > 0:
             if music_seconds <= 0:
                 raise ValueError("无法读取配乐长度")
@@ -395,12 +422,45 @@ def compose_audio(shots, counts, fps, music, tmp):
                 gain = min(gain, 10 ** ((ref_db - 16 - music_db) / 20))
             in_idx = sum(1 for tok in args if tok == "-i")
             args += ["-stream_loop", "-1", "-ss", f"{elapsed % music_seconds:.5f}", "-i", music]
-            fade = min(.08, duration / 3)
-            filters.append(f"[{in_idx}:a]volume={gain:.6f},atrim=duration={duration:.6f},"
-                           f"afade=d={fade:.4f},afade=t=out:st={duration - fade:.5f}:d={fade:.4f}[bed]")
-            lanes.append("[bed]")
-        filters.append("".join(lanes) + f"amix=inputs={len(lanes)}:normalize=0,"
-                       "alimiter=limit=0.95:latency=1:level=0[a]")
+            volume = f"volume={gain:.6f}"
+            if shot.get("music_drop"):
+                volume = f"volume='if(lt(t,0.3),0,{gain:.6f})':eval=frame"
+            fades = ""
+            if i == 0:
+                fade = min(.08, duration / 3)
+                fades += f",afade=t=in:d={fade:.4f}"
+            if i == len(shots) - 1:
+                fade = min(.08, duration / 3)
+                fades += f",afade=t=out:st={max(0.0, duration - fade):.5f}:d={fade:.4f}"
+            filters.append(
+                f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,{volume},"
+                f"atrim=duration={duration:.6f}{fades}[bed]"
+            )
+            bed_label = "[bed]"
+        content = lanes[1:]
+        if bed_label and content:
+            if len(content) == 1:
+                sidechain = content[0]
+            else:
+                filters.append("".join(content) + f"amix=inputs={len(content)}:normalize=0[scraw]")
+                sidechain = "[scraw]"
+            filters.append(f"{sidechain}asplit=2[sc1][sc2]")
+            filters.append(
+                f"{bed_label}[sc1]sidechaincompress=threshold=0.05:ratio=6:"
+                "attack=20:release=280[duck]"
+            )
+            filters.append(
+                "[0:a][duck][sc2]amix=inputs=3:normalize=0,"
+                "alimiter=limit=0.95:latency=1:level=0[a]"
+            )
+        elif bed_label:
+            filters.append(
+                f"[0:a]{bed_label}amix=inputs=2:normalize=0,"
+                "alimiter=limit=0.95:latency=1:level=0[a]"
+            )
+        else:
+            filters.append("".join(lanes) + f"amix=inputs={len(lanes)}:normalize=0,"
+                           "alimiter=limit=0.95:latency=1:level=0[a]")
         dest = tmp / f"edit_{i:02d}.wav"
         sfx.run_checked([*args, "-filter_complex", ";".join(filters), "-map", "[a]", "-t", f"{duration:.6f}",
                          "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(dest)], what=f"剪辑混音 {i+1}")
@@ -531,9 +591,12 @@ def clip_frames(cut, count, fps, size):
     """Decode only the selected frames, without keeping a raw-video file on disk."""
     w, h = size
     stride = w * h * 3
+    speed = float(cut.get("speed") or 1)
+    video_filter = f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+    if abs(speed - 1) > 1e-3:
+        video_filter = f"setpts=PTS/{speed:.4f},{video_filter}"
     command = [sfx.find_ffmpeg(), "-v", "error", "-nostdin", "-ss", str(cut["start"]),
-               "-i", cut["video"], "-an", "-filter_threads", "1", "-vf",
-               f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}",
+               "-i", cut["video"], "-an", "-filter_threads", "1", "-vf", video_filter,
                "-frames:v", str(count), "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
     with TemporaryFile() as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log) as decoder:
         def read_frames():
@@ -584,14 +647,23 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
             fade_frames = min(round(cut["fade"] * fps), count // 2)
             transition = cut.get("transition", "none")
             flash_frames = min(round(0.28 * fps), count // 2) if transition == "flash_white" else 0
+            black_frames = min(round(0.12 * fps), count // 2) if transition == "flash_black" else 0
+            whip_frames = min(round(0.16 * fps), count // 2) if transition == "whip_pan" else 0
             rewind_frames = min(round(0.36 * fps), count // 2) if transition == "rewind" else 0
             with opening as inputs:
                 for f, image in enumerate(inputs):
                     rendered = camera_frame(image, *viewport, f / max(count - 1, 1)).copy()
                     if f < fade_frames:
                         rendered = Image.blend(black, rendered, f / fade_frames)
+                    if f < black_frames:
+                        rendered = Image.blend(black, rendered, f / max(black_frames, 1))
                     if f < flash_frames:
                         rendered = Image.blend(white, rendered, f / flash_frames)
+                    if cut.get("motion") == "shake":
+                        rendered = ImageChops.offset(rendered, 2 if f % 2 == 0 else -2, 1 if (f // 2) % 2 == 0 else -1)
+                    if f < whip_frames:
+                        shift = int(size[0] * 0.22 * (1 - f / max(whip_frames, 1)))
+                        rendered = ImageChops.offset(rendered, shift, 0)
                     elif f < rewind_frames:
                         # Subtle VHS scanline flash & slice jitter during rewind entry.
                         k = 1.0 - f / rewind_frames

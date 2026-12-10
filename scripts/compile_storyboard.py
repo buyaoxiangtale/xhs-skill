@@ -8,9 +8,12 @@ file and the generation jobs are derived, so a line cannot drift between them.
 from __future__ import annotations
 
 import argparse
+import array
 import json
 from pathlib import Path
+import re
 import sys
+import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -28,6 +31,21 @@ _NORMAL_CHARS_PER_SEC = 4.5
 _NORMAL_PAUSE_SEC = 0.8
 _LIP_SYNC_SLACK_SEC = 2.2
 _PACE_SKIP_STAGES = {"choice", "cta"}
+_MIN_SECONDS = 0.4
+_MAX_SECONDS = 6.0
+_BREATH_SEC = 0.15
+_TRANSITIONS = {"none", "flash_white", "rewind", "flash_black", "whip_pan"}
+_CAMERA_PRESETS = {
+    "static": [[0.5, 0.5, 1], [0.5, 0.5, 1]],
+    "punch_in": [[0.5, 0.46, 1], [0.5, 0.42, 1.22]],
+}
+_OUTFIT_RE = re.compile(r"(?:^|/)ref_([A-Za-z0-9]+)_outfit_([A-Za-z0-9_]+)\.[A-Za-z0-9]+$")
+_TIME_CUE_RE = re.compile(r"次日|第二天|翌日|当晚|同一夜|片刻后|稍后|几小时后|小时后|与此同时|天亮|清晨|深夜")
+_SPEECH_PROMPT_RE = re.compile(
+    r"\{dialogue\}|does not speak|do not speak|don't speak|offscreen|mandarin|"
+    r"lip[- ]?sync|画外音|不要说话|配音|台词|voiceover|voice over|\bsays\b|\bsaid\b|narration",
+    re.IGNORECASE,
+)
 
 
 def _need_str(row: dict, key: str, where: str) -> str:
@@ -108,6 +126,187 @@ def _check_line_pace(where: str, stage: str, seconds: float, subtitle: str, lip_
             )
 
 
+def _speech_seconds(path: Path) -> float:
+    """Trim leading and trailing dead air, then add one breath."""
+    with wave.open(str(path), "rb") as handle:
+        rate = handle.getframerate()
+        width = handle.getsampwidth()
+        channels = handle.getnchannels()
+        raw = handle.readframes(handle.getnframes())
+    if rate <= 0 or width != 2 or channels < 1:
+        raise StoryboardError(f"无法测量音频时长：{path.name}")
+    usable = raw[: len(raw) - (len(raw) % (2 * channels))]
+    samples = array.array("h")
+    samples.frombytes(usable)
+    frame_count = len(samples) // channels
+    first = last = None
+    for index in range(frame_count):
+        peak = max(abs(int(samples[index * channels + channel])) for channel in range(channels))
+        if peak >= 400:
+            if first is None:
+                first = index
+            last = index
+    span = 0.0 if first is None or last is None else (last - first + 1) / rate
+    seconds = round(span + _BREATH_SEC, 3)
+    if not _MIN_SECONDS <= seconds <= _MAX_SECONDS:
+        raise StoryboardError(
+            f"{path.name} 实测 {span:.2f} 秒，加 {_BREATH_SEC:.2f} 秒气口后为 {seconds:.2f} 秒，"
+            f"超出 {_MIN_SECONDS:g}–{_MAX_SECONDS:g} 秒"
+        )
+    return seconds
+
+
+def _cast_ids(data: dict) -> set[str] | None:
+    raw = data.get("cast")
+    if raw in (None, []):
+        return None
+    if not isinstance(raw, list):
+        raise StoryboardError("cast 必须是数组")
+    names = []
+    for row in raw:
+        if not isinstance(row, dict):
+            raise StoryboardError("cast 每一项都要有 id 和 voice_id")
+        name = str(row.get("id") or "").strip()
+        voice = str(row.get("voice_id") or "").strip()
+        if not name or not voice:
+            raise StoryboardError("cast 每一项都要有 id 和 voice_id")
+        names.append(name)
+    return set(names)
+
+
+def _reject_speech_prompt(where: str, prompt: str, spoken: str) -> None:
+    if _SPEECH_PROMPT_RE.search(prompt) or (spoken and spoken in prompt):
+        raise StoryboardError(f"{where} 的 prompt_video 只写看得见的动作和表情，不要写台词或语音指令")
+
+
+def _chain_cut_starts(cuts: list[dict], seconds: float) -> None:
+    consumed: dict[str, float] = {}
+    for index, cut in enumerate(cuts):
+        video = cut.get("video")
+        if not video:
+            continue
+        at = float(cut.get("at") or 0)
+        nxt = float(cuts[index + 1]["at"]) if index + 1 < len(cuts) else 1.0
+        span = max(0.0, (nxt - at) * seconds)
+        start = consumed.get(str(video), 0.0)
+        cut["start"] = round(start, 3)
+        consumed[str(video)] = start + span
+
+
+def _event_time(event: str, seconds: float, cuts: list[dict], where: str) -> float:
+    if event == "on_choice_select":
+        for cut in cuts:
+            overlay = cut.get("choice_overlay")
+            if isinstance(overlay, dict) and overlay.get("selected") is not None:
+                return round(float(cut.get("at") or 0) * seconds, 3)
+        raise StoryboardError(f"{where} 的 on_choice_select 找不到已选中的选项")
+    if event == "on_stamp_enter":
+        for cut in cuts:
+            if isinstance(cut.get("stamp"), dict):
+                return round(float(cut.get("at") or 0) * seconds, 3)
+        raise StoryboardError(f"{where} 的 on_stamp_enter 找不到印章")
+    raise StoryboardError(f"{where} 未知音效事件 {event}")
+
+
+def _resolve_effects(effects, seconds: float, cuts: list[dict], where: str):
+    if not effects:
+        return None
+    if not isinstance(effects, list):
+        raise StoryboardError(f"{where}.effects 必须是数组")
+    resolved = []
+    for cue in effects:
+        if not isinstance(cue, dict) or not str(cue.get("path") or "").strip():
+            raise StoryboardError(f"{where}.effects 需要 path")
+        event = str(cue.get("event") or "").strip()
+        if event:
+            at = _event_time(event, seconds, cuts, where)
+        elif "at" in cue and not isinstance(cue.get("at"), bool):
+            at = round(float(cue["at"]), 3)
+        else:
+            raise StoryboardError(f"{where}.effects 需要 at 或 event")
+        if not 0 <= at <= seconds + 0.001:
+            raise StoryboardError(f"{where} 音效时间 {at} 超出本镜 {seconds:.2f} 秒")
+        item = {"path": str(cue["path"]).strip().replace("\\", "/"), "at": at}
+        if "gain" in cue:
+            item["gain"] = cue["gain"]
+        resolved.append(item)
+    return resolved
+
+
+def _apply_motion(shot: dict, cuts: list[dict], where: str) -> None:
+    camera = shot.get("camera")
+    if isinstance(camera, str):
+        preset = _CAMERA_PRESETS.get(camera)
+        if preset is None:
+            raise StoryboardError(f"{where}.camera 不支持 {camera}")
+        points = [list(point) for point in preset]
+        for cut in cuts:
+            cut.setdefault("camera", points)
+    elif isinstance(camera, list):
+        for cut in cuts:
+            cut.setdefault("camera", camera)
+    elif camera not in (None, ""):
+        raise StoryboardError(f"{where}.camera 须是 static、punch_in 或两个取景点")
+    speed = shot.get("speed")
+    if speed not in (None, ""):
+        if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 1 <= float(speed) <= 1.5:
+            raise StoryboardError(f"{where}.speed 必须在 1 到 1.5 之间")
+        for cut in cuts:
+            cut["speed"] = float(speed)
+    motion = shot.get("motion")
+    if motion not in (None, "", "none", "shake"):
+        raise StoryboardError(f"{where}.motion 只支持 shake")
+    if motion == "shake":
+        for cut in cuts:
+            cut["motion"] = "shake"
+    for cut in cuts:
+        transition = cut.get("transition", shot.get("transition") or "none")
+        if transition not in _TRANSITIONS:
+            raise StoryboardError(f"{where}.transition 不支持 {transition}")
+
+
+def _enforce_scene_outfits(shots: list) -> None:
+    blocks = []
+    for index, shot in enumerate(shots, 1):
+        raw = shot.get("scene_block", "")
+        if raw in (None, ""):
+            blocks.append("")
+            continue
+        if not isinstance(raw, str) or not raw.strip():
+            raise StoryboardError(f"镜头 {index}.scene_block 必须是非空字符串")
+        blocks.append(raw.strip())
+    if not any(blocks):
+        return
+    if not all(blocks):
+        raise StoryboardError("写了 scene_block 之后，每一镜都要有 scene_block")
+    outfits: dict[tuple[str, str], str] = {}
+    last: dict[str, tuple[str, str]] = {}
+    changed: set[str] = set()
+    for shot, block in zip(shots, blocks):
+        for ref in shot.get("refs") or []:
+            text = str(ref).replace("\\", "/")
+            match = _OUTFIT_RE.search(text)
+            if not match:
+                continue
+            who = match.group(1).lower()
+            key = (block, who)
+            previous = outfits.get(key)
+            if previous and previous != text:
+                raise StoryboardError(f"场次 {block} 里 {who} 只能有一套服装：{previous} 与 {text}")
+            outfits[key] = text
+            seen = last.get(who)
+            if seen and seen[0] != block and seen[1] != text:
+                changed.add(block)
+            last[who] = (block, text)
+    texts: dict[str, str] = {}
+    for shot, block in zip(shots, blocks):
+        blob = " ".join(str(shot.get(key) or "") for key in ("subtitle", "context_hook", "on_screen"))
+        texts[block] = texts.get(block, "") + " " + blob
+    for block in changed:
+        if not _TIME_CUE_RE.search(texts.get(block, "")):
+            raise StoryboardError(f"场次 {block} 换了服装，必须写时间过渡，例如「同一夜」或「次日」")
+
+
 def _optional_seed(shot: dict, key: str, where: str) -> int | None:
     if key not in shot or shot[key] in (None, ""):
         return None
@@ -136,6 +335,7 @@ def compile_storyboard(
     for prop_id, prop in props.items():
         if not isinstance(prop_id, str) or not isinstance(prop, dict) or not str(prop.get("appearance") or "").strip():
             raise StoryboardError("每个 prop 都要有 id 和 appearance")
+    cast_ids = _cast_ids(data)
 
     lip_sync = 0
     previous_size = None
@@ -157,9 +357,21 @@ def compile_storyboard(
         if previous_size == shot_size:
             raise StoryboardError(f"{where} 与上一镜景别相同（{shot_size}），必须交替")
         previous_size = shot_size
-        seconds = shot.get("seconds")
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 2 <= float(seconds) <= 8:
-            raise StoryboardError(f"{where}.seconds 必须在 2 到 8 秒之间")
+        speaker = str(shot.get("speaker") or "").strip()
+        if cast_ids is not None and speaker and speaker not in cast_ids:
+            raise StoryboardError(f"{where} 的说话人 {speaker} 不在 cast 里")
+        audio_rel = str(shot.get("audio") or "").strip()
+        if audio_rel:
+            audio_rel = _safe_relative(audio_rel, f"{where}.audio", {".wav"})
+            audio_path = (source.parent / audio_rel).resolve()
+            if not audio_path.is_file():
+                raise StoryboardError(f"{where} 的 audio 不存在：{audio_rel}")
+            seconds = _speech_seconds(audio_path)
+        else:
+            seconds = shot.get("seconds")
+            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not _MIN_SECONDS <= float(seconds) <= _MAX_SECONDS:
+                raise StoryboardError(f"{where}.seconds 必须在 {_MIN_SECONDS:g} 到 {_MAX_SECONDS:g} 秒之间")
+            seconds = float(seconds)
         durations.append(float(seconds))
         subtitle = shot.get("subtitle") or ""
         dialogue = shot.get("dialogue", subtitle)
@@ -171,11 +383,7 @@ def compile_storyboard(
         if not isinstance(video_prompt, str):
             raise StoryboardError(f"{where}.prompt_video 必须是字符串")
         spoken = subtitle.strip()
-        if spoken:
-            if "{dialogue}" in video_prompt:
-                video_prompt = video_prompt.replace("{dialogue}", spoken)
-            elif spoken not in video_prompt:
-                raise StoryboardError(f"{where} 的 prompt_video 必须包含字幕原文，或使用 {{dialogue}} 占位")
+        _reject_speech_prompt(where, video_prompt, spoken)
         if shot.get("lip_sync") is True and subtitle.strip():
             lip_sync += 1
         _check_line_pace(where, stage, float(seconds), spoken, shot.get("lip_sync") is True)
@@ -211,34 +419,57 @@ def compile_storyboard(
             complexity = ""
         frame_seed = _optional_seed(shot, "frame_seed", where)
         video_seed = _optional_seed(shot, "video_seed", where)
+        raw_cuts = shot.get("cuts")
+        if raw_cuts:
+            if not isinstance(raw_cuts, list) or not all(isinstance(item, dict) for item in raw_cuts):
+                raise StoryboardError(f"{where}.cuts 必须是对象数组")
+            cuts = [dict(item) for item in raw_cuts]
+        else:
+            cuts = [{
+                "at": 0.0,
+                "video": video,
+                "speaker": shot.get("speaker") or "",
+                "subtitle": subtitle,
+                "caption": shot.get("caption") or ("subtitle" if subtitle.strip() else "none"),
+            }]
+        if "clip_audio" in shot:
+            if shot.get("clip_audio") is not True and shot.get("clip_audio") is not False:
+                raise StoryboardError(f"{where}.clip_audio 须为布尔值")
+            for cut in cuts:
+                cut["clip_audio"] = shot["clip_audio"]
+        else:
+            for cut in cuts:
+                if "clip_audio" not in cut:
+                    cut["clip_audio"] = False
+                elif cut["clip_audio"] is not True and cut["clip_audio"] is not False:
+                    raise StoryboardError(f"{where}.clip_audio 须为布尔值")
         segment = {
             "stage": stage,
             "purpose": purpose,
             "seconds": float(seconds),
             "music": shot.get("music", 0.5),
-            "shots": shot.get("cuts") or [{
-                "at": 0.0,
-                "video": video,
-                "start": 0.0,
-                "clip_audio": True,
-                "speaker": shot.get("speaker") or "",
-                "subtitle": subtitle,
-                "caption": shot.get("caption") or ("subtitle" if subtitle.strip() else "none"),
-            }],
+            "shots": cuts,
         }
         if shot.get("audio_lead_in"):
             segment["audio_lead_in"] = shot["audio_lead_in"]
         if shot.get("audio_tail"):
             segment["audio_tail"] = shot["audio_tail"]
-        if shot.get("effects"):
-            segment["effects"] = shot["effects"]
-        primary = segment["shots"][0]
+        primary = cuts[0]
         for key in ("context_hook", "choice_overlay", "cta_card", "stamp", "transition", "headline"):
             if shot.get(key) not in (None, "", {}):
                 primary[key] = shot[key]
         if shot.get("caption") == "none":
             primary["caption"] = "none"
             primary["subtitle"] = ""
+        _chain_cut_starts(cuts, float(seconds))
+        _apply_motion(shot, cuts, where)
+        resolved_effects = _resolve_effects(shot.get("effects"), float(seconds), cuts, where)
+        if resolved_effects:
+            segment["effects"] = resolved_effects
+        if shot.get("music_drop") is True:
+            segment["music_drop"] = True
+        elif shot.get("music_drop") not in (None, False):
+            raise StoryboardError(f"{where}.music_drop 须为布尔值")
         segments.append(segment)
 
         prop_notes = []
@@ -269,6 +500,7 @@ def compile_storyboard(
             job["end_frame"] = end_frame
         jobs.append(job)
 
+    _enforce_scene_outfits(shots)
     if lip_sync > 2:
         raise StoryboardError(f"正脸开口镜最多 2 个，当前 {lip_sync} 个")
     if len(durations) >= 6 and len({round(item, 3) for item in durations}) == 1:

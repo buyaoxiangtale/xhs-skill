@@ -52,6 +52,18 @@ class VideoEditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "严格递增"):
             self.prepare()
 
+    def test_motion_transitions_and_music_drop_are_accepted(self):
+        self.data["segments"][0]["music_drop"] = True
+        self.data["segments"][0]["shots"][0]["transition"] = "whip_pan"
+        self.data["segments"][0]["shots"][0]["motion"] = "shake"
+        self.data["segments"][0]["shots"][0]["speed"] = 1.25
+        plan = self.prepare()
+        cut = plan["edit_segments"][0]["cuts"][0]
+        self.assertEqual(cut["transition"], "whip_pan")
+        self.assertEqual(cut["motion"], "shake")
+        self.assertEqual(cut["speed"], 1.25)
+        self.assertTrue(plan["edit_segments"][0]["music_drop"])
+
     def test_camera_can_follow_action_or_stay_on_clue(self):
         photo = Image.new("RGB", (40, 80), "#ee0022")
         photo.paste("#0033ff", (20, 0, 40, 80))
@@ -190,6 +202,7 @@ class VideoEditTests(unittest.TestCase):
         report = validate_double_be_sop(parsed["edit_segments"], counts, 30, sop_mode="story_be_cta")
         self.assertTrue(report["ok"], report["errors"])
         self.assertEqual(report["metrics"]["video_cut_ratio"], 1.0)
+        self.assertEqual(parsed["edit_segments"][1]["cuts"][1]["start"], 3.0)
         self.assertEqual(report["metrics"]["choice_start_seconds"], 10.0)
         self.assertEqual(report["metrics"]["be_start_seconds"], 22.0)
         self.assertEqual(report["metrics"]["cta_start_seconds"], 30.0)

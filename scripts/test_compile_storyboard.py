@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import array
 import contextlib
 import io
 import json
 import sys
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,7 +28,7 @@ def _shot(index, size, seconds, subtitle="", lip=False):
         "subtitle": subtitle,
         "lip_sync": lip,
         "prompt_frame": "she waits",
-        "prompt_video": "she speaks: {dialogue}" if subtitle else "she waits",
+        "prompt_video": "she waits",
         "refs": ["assets/ref_face.png"],
         "prop_ids": ["folder"] if index == 1 else [],
     }
@@ -51,7 +53,8 @@ class CompileStoryboardTests(unittest.TestCase):
         edit, jobs = cs.compile_storyboard(self.story(shots), source=Path("storyboard.json"))
         self.assertEqual(edit["segments"][2]["shots"][0]["subtitle"], line)
         self.assertEqual(jobs["jobs"][2]["dialogue_sha256"], mg.dialogue_sha256(line))
-        self.assertIn(line, jobs["jobs"][2]["video_prompt"])
+        self.assertNotIn(line, jobs["jobs"][2]["video_prompt"])
+        self.assertFalse(edit["segments"][0]["shots"][0]["clip_audio"])
         self.assertIn("cream acquisition folder", jobs["jobs"][0]["frame_prompt"])
         self.assertNotIn("folder", jobs["jobs"][1]["frame_prompt"])
 
@@ -148,7 +151,7 @@ class CompileStoryboardTests(unittest.TestCase):
 
         voiced = self.story([
             _shot(1, "medium", 4.0),
-            _shot(2, "detail", 7.5, "签字。"),
+            _shot(2, "detail", 5.9, "签字。"),
         ])
         cs.compile_storyboard(voiced, source=Path("storyboard.json"))
 
@@ -165,7 +168,7 @@ class CompileStoryboardTests(unittest.TestCase):
         choice["stage"] = "choice"
         cs.compile_storyboard(self.story([choice]), source=Path("storyboard.json"))
 
-        cta = _shot(1, "medium", 7.0, "好。", lip=True)
+        cta = _shot(1, "medium", 5.9, "好。", lip=True)
         cta["stage"] = "cta"
         cs.compile_storyboard(self.story([cta]), source=Path("storyboard.json"))
 
@@ -217,6 +220,87 @@ class CompileStoryboardTests(unittest.TestCase):
                 cs.compile_storyboard(missing, source=root / "storyboard.json", hint_missing_refs=True)
             self.assertIn("assets/missing.png", buf.getvalue())
             self.assertNotIn("clip_01_tail", buf.getvalue())
+
+    def test_audio_time_scene_lock_and_edit_events(self):
+        with self.assertRaisesRegex(cs.StoryboardError, "0.4"):
+            cs.compile_storyboard(self.story([_shot(1, "medium", 0.3)]), source=Path("storyboard.json"))
+        cs.compile_storyboard(self.story([_shot(1, "medium", 0.4)]), source=Path("storyboard.json"))
+        with self.assertRaisesRegex(cs.StoryboardError, "6"):
+            cs.compile_storyboard(self.story([_shot(1, "medium", 6.1)]), source=Path("storyboard.json"))
+
+        spoken = _shot(1, "medium", 3.0, "签字。")
+        spoken["prompt_video"] = "She does not speak."
+        with self.assertRaisesRegex(cs.StoryboardError, "prompt_video"):
+            cs.compile_storyboard(self.story([spoken]), source=Path("storyboard.json"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "assets"
+            folder.mkdir()
+            rate = 8000
+            tone = array.array("h", [8000 if index % 8 < 4 else -8000 for index in range(int(rate * 0.8))])
+            silence = array.array("h", [0] * int(rate * 0.3))
+            with wave.open(str(folder / "line.wav"), "wb") as handle:
+                handle.setnchannels(1)
+                handle.setsampwidth(2)
+                handle.setframerate(rate)
+                handle.writeframes((silence + tone + silence).tobytes())
+            voiced = _shot(1, "medium", 5.0, "签字。")
+            voiced["audio"] = "assets/line.wav"
+            edit, _jobs = cs.compile_storyboard(self.story([voiced]), source=root / "storyboard.json")
+            self.assertEqual(edit["segments"][0]["seconds"], 0.95)
+
+        gown = _shot(1, "medium", 2.0)
+        gown["scene_block"] = "night"
+        gown["refs"] = ["assets/ref_evelyn_outfit_gown.png"]
+        coat = _shot(2, "detail", 2.0)
+        coat["scene_block"] = "night"
+        coat["refs"] = ["assets/ref_evelyn_outfit_coat.png"]
+        with self.assertRaisesRegex(cs.StoryboardError, "只能有一套服装"):
+            cs.compile_storyboard(self.story([gown, coat]), source=Path("storyboard.json"))
+        coat["scene_block"] = "later"
+        with self.assertRaisesRegex(cs.StoryboardError, "时间过渡"):
+            cs.compile_storyboard(self.story([gown, coat]), source=Path("storyboard.json"))
+        coat["context_hook"] = "同一夜，楼外"
+        cs.compile_storyboard(self.story([gown, coat]), source=Path("storyboard.json"))
+
+        choice = _shot(1, "medium", 4.0)
+        choice["stage"] = "choice"
+        choice["camera"] = "punch_in"
+        choice["speed"] = 1.3
+        choice["music_drop"] = True
+        choice["cuts"] = [
+            {
+                "at": 0.0, "video": "assets/clip_01.mp4", "start": 0.0, "caption": "none",
+                "choice_overlay": {"prompt": "怎么选？", "options": ["签字", "掀桌"], "selected": None},
+            },
+            {
+                "at": 0.5, "video": "assets/clip_01.mp4", "start": 9.9, "caption": "none",
+                "choice_overlay": {"prompt": "怎么选？", "options": ["签字", "掀桌"], "selected": 0},
+            },
+        ]
+        choice["effects"] = [{"path": "assets/sfx_click.wav", "event": "on_choice_select", "gain": 0.9}]
+        edit, _jobs = cs.compile_storyboard(self.story([choice]), source=Path("storyboard.json"))
+        cuts = edit["segments"][0]["shots"]
+        self.assertEqual(cuts[0]["start"], 0.0)
+        self.assertEqual(cuts[1]["start"], 2.0)
+        self.assertEqual(edit["segments"][0]["effects"][0]["at"], 2.0)
+        self.assertFalse(cuts[0]["clip_audio"])
+        self.assertEqual(cuts[0]["speed"], 1.3)
+        self.assertEqual(cuts[0]["camera"][1][2], 1.22)
+        self.assertTrue(edit["segments"][0]["music_drop"])
+
+        ending = _shot(1, "wide", 4.0, "出局。")
+        ending["stage"] = "be"
+        ending["stamp"] = {"badge": "BAD END", "title": "满盘皆输", "tone": "crimson"}
+        ending["effects"] = [{"path": "assets/sfx_impact.wav", "event": "on_stamp_enter"}]
+        edit, _jobs = cs.compile_storyboard(self.story([ending]), source=Path("storyboard.json"))
+        self.assertEqual(edit["segments"][0]["effects"][0]["at"], 0.0)
+
+        payload = self.story([_shot(1, "medium", 3.2, "签字。")])
+        payload["cast"] = [{"id": "Nathan", "voice_id": "zh_male_sharp"}]
+        with self.assertRaisesRegex(cs.StoryboardError, "cast"):
+            cs.compile_storyboard(payload, source=Path("storyboard.json"))
 
 
 if __name__ == "__main__":
