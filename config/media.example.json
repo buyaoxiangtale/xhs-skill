@@ -51,6 +51,13 @@
     }
   },
   "video": {
+    "provider": "comfyui",
+    "metaso": {
+      "api_key": "",
+      "resolution": "480p",
+      "ratio": "9:16",
+      "context_ir": true
+    },
     "port": 8189,
     "t2v": {
       "workflow": "workflows/h3_t2v.json",
@@ -78,6 +85,7 @@
       },
       "audio_node": "",
       "audio_field": "audio",
+      "audio_upload_endpoint": "/upload/image",
       "fps": 24,
       "frame_step": 4
     }

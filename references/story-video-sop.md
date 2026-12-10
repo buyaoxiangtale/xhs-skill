@@ -20,7 +20,9 @@
    **提醒级（不打回，记录留给用户裁定）：** 局部措辞能否更顺口；40 秒短片中观众可自然脑补的轻微跳跃；画面细节在纯文字时间轴中不够具象；以及其他微瑕。
    **自动返工硬上限：最多 2 轮。** 只有阻断级才返工。每一轮只改 `storyboard.json` 并重新编译，然后重测。提醒级不触发返工：当前没有阻断级时，立刻停止自动修改，带着这些记录进入第 4 步。出现阻断级时，最多自动返工并重测 2 轮。第 2 轮盲测后若仍有未解决的分歧或提醒级意见，同样立刻停止自动修改，进入第 4 步。把当前 `blind_review_timeline.md` 连同盲测剩下的争议点一并交由用户拍板，由用户决定直接通过，或按指定意见微调。
 4. **用户审剧本。** 把当前 `blind_review_timeline.md` 给用户看；若还留着争议点或提醒级意见，一并列出。用户未明确点头前，禁止调用 `media_gen.py` 出任何定妆、首帧或视频。点头前的微调仍只改 `storyboard.json` 再编译。
-5. **Gate A → 生成 → Gate B → Gate C。** 下面第一到第五节是这一步的制作细则。
+5. **配音、重编译，再过门禁生成。** 用户点头后分两段做。估算秒数不能拿去生视频。
+   **5a（配音与重编译）。** 先跑 `tts_cosyvoice.py`，生成并试听验收所有对白 WAV。某一镜不满意时，用 `--shot V5` 只重配这一镜。全部通过后必须再跑一次 `compile_storyboard.py --input ... --check-refs`，把 `audio`、实测 `seconds` 与 `clip_seconds` 刷进 `media_jobs.json` 和 `video-edit.json`。
+   **5b（Gate A → 媒体生成）。** 对照本镜实际使用的角色和场景素材过 Gate A，再跑 `media_gen.py run-jobs`。秘塔分镜试跑用外置秘塔配置和 `--resolution 480p`。随后过 Gate B、Gate C。
 6. **用户审成片。** 用户看过完整成片并明确同意后，才进入发布。
 
 ## 一、单一数据源
@@ -40,10 +42,10 @@
 3. **结尾反转或悬念之前，必须先埋下因果和动机。** 后面出现的人，要答得上「为什么是他、他能改变刚才那个选择的什么」。只报一个名字不算埋上。
    - 反例：选项里写了 Adrian，结尾他拿着电话出现，前面没有任何一句说明这通电话能翻盘。
    - 正例：抉择前她已经说清，这通电话打给会让 Nathan 丢掉这单的人；结尾他接起来，接的就是这句。
-4. **`lip_sync: true` 的首帧必须看清脸和嘴。** 首帧是胸口以上，或 3/4 近景，眼睛和嘴都在画面里。手部、桌面、戒指、文件夹这类特写禁止开 `lip_sync`，台词改成画外音。
+4. **`lip_sync: true` 的镜头必须看清脸和嘴。** 用胸口以上或 3/4 近景，让眼睛和嘴都在画面里。多图直传时把这个景别写进 `prompt_video`。手部、桌面、戒指、文件夹特写用画外音。
    - 反例：笔尖停在纸上的桌面特写，同时 `lip_sync: true`。
    - 正例：胸口以上的 3/4 近景，嘴还没张开，这一镜再设 `lip_sync: true`。
-5. **按中文语速定镜长。** 大约 3.5–4.5 字/秒，再加 0.8–1.2 秒停顿。字少不要把镜头拉空，字多不要塞进念不完的秒数。标点不算字。连续的英文或数字按字母数的一半向上取整，至少算 1 个字，所以 Adrian 大约算 3 个字。镜长允许 0.4–6.0 秒。镜头写了 `audio` wav 时，编译改用去掉首尾死静音后的实测时长，再加 0.15 秒气口，不再用手填秒数。面向中文平台时，台词里的人名尽量用中文；保留英文名就要先用 `cast` 里的音色听过中英混读。
+5. **按中文语速定镜长。** 大约 3.5–4.5 字/秒，再加 0.8–1.2 秒停顿。字少不要把镜头拉空，字多不要塞进念不完的秒数。标点不算字。连续的英文或数字按字母数的一半向上取整，至少算 1 个字，所以 Adrian 大约算 3 个字。镜长允许 0.4–6.0 秒。镜头写了 `audio` WAV 时，编译从音频起点量到最后一个有效声音，再加 0.15 秒气口。面向中文平台时，台词里的人名尽量用中文；保留英文名就要先用 `cast` 里的音色听过中英混读。
    - 反例：11 个字的口型句给 5.8 秒，说完还对着镜头发呆；20 个字塞进 2.5 秒，后半句念不完。
    - 正例：11 个字大约落在 3.2–4.4 秒。先按字数定秒，再在这个范围内选情绪，不要为了「酝酿」把短句硬拉长。
    - 编译只检查 `choice`、`cta` 以外的有台词镜头：超过 6.5 字/秒报错。`lip_sync: true` 时，镜长比「字数 ÷ 4.5 + 0.8 秒」还长出 2.2 秒以上，也报错。选项和引导卡不是连续念白，不套这条。
@@ -56,6 +58,8 @@ python scripts/compile_storyboard.py --input "作品目录/storyboard.json" --ch
 它写出同目录的 `video-edit.json`、`media_jobs.json` 和 `blind_review_timeline.md`。盲测和第 4 步审剧本只用最后这一份。不要手改剪辑稿里的字幕去迁就另一份 Prompt。
 
 每个镜头的 `refs` 必须是工作目录里的相对图片路径，不能写绝对路径，也不能用 `..` 跳出目录。默认只提示还不存在的参考图。加上 `--check-refs` 时，缺图会让编译失败。上一镜的尾帧 `clip_xx_tail.png` 可以先写进 `refs`，编译时不要求这张图已经落盘。
+
+秘塔 H3 的单镜 `video_refs` 按顺序传给视频模型，使用同样的相对路径规则。写了 `video_refs` 的镜头可省略 `prompt_frame`，直接让 H3 按人物定妆图、服装或空镜生成。提示词写明图号和用途。需要延续特定构图、手部位置或道具状态时可保留 `prompt_frame`，用 `refs` 合成分镜图，再按需加 `video_refs` 补身份细节。[素材编号与首尾帧限制](media-gen.md#秘塔-minimax-h3-图片与配音参考)
 
 单镜还可以写可选字段，编译后原样进入 `media_jobs.json`：`complexity`、`frame_seed`、`video_seed`，以及动作终点图 `end_frame`（也可以写成 `prompt_end_frame`）。同场景续接时写 `last_frame_from`，填上一镜的 id。
 
@@ -77,7 +81,7 @@ python scripts/compile_storyboard.py --input "作品目录/storyboard.json" --ch
 
 ## 三、景别、口型和动作
 
-40 秒、8 镜里，正脸或近景开口最多 2 镜，只留给最重的两句。`lip_sync: true` 的首帧必须是胸口以上或 3/4 近景，眼睛和嘴都清楚；手部、桌面和道具特写用画外音，不要开 `lip_sync`。正反例见第一节红线第 4 条。其余镜头用这些景别：
+40 秒、8 镜里，正脸或近景开口最多 2 镜，只留给最重的两句。`lip_sync: true` 的构图见第一节红线第 4 条。其余镜头可以用以下景别。
 
 - 3/4 侧脸中景
 - 过肩镜头：说话人的背或侧影，加上听的人的反应
@@ -97,7 +101,7 @@ python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail -
 
 把这张图作为下一镜的 `--ref` 或 `--first-frame`。工作流配了 `last_frame_node` 时，还可以给 `video` 加 `--last-frame`，锁住动作终点。
 
-`run-jobs` 遇到 `last_frame_from` 时，会先抽出上一镜尾帧 `clip_xx_tail.png`，再跑这一镜的 `frame_prompt`。尾帧会补进这次 edit 的参考图；`refs` 里已经有它就不重复。生成出来的首帧仍是视频的第一帧。`frame_seed` 传给首帧，`video_seed` 传给视频，`complexity` 传给 edit。工作流里有 `last_frame_node` 时，`end_frame` 会作为 `run_video(..., last_frame=...)`。没有这个节点时，终点图不会送进视频请求。
+`run-jobs` 遇到 `last_frame_from` 时会抽出上一镜尾帧 `clip_xx_tail.png`。有 `prompt_frame` 时，它会加入这次 edit 的参考图，`refs` 已有时自动去重。省略 `prompt_frame` 时，上一镜尾帧直接送进视频模型。秘塔带 WAV 时，送入的起始图起构图参考作用。无音频参考时，秘塔可选 `end_frame` 控制动作终点。ComfyUI 的 `end_frame` 需要配置 `last_frame_node`。`complexity` 和 `frame_seed` 用在分镜图上，`video_seed` 用于支持该参数的视频工作流。
 
 换了时间和地点时，要么改成同一晚、同一色温的空间，要么在切过来之前加不超过一行的时间标，并给 0.3 秒叠黑。
 
@@ -105,14 +109,20 @@ python scripts/media_gen.py extract-frame --video assets/clip_04.mp4 --at tail -
 
 不要把全片切成一模一样的 5 秒。编译接受 0.4–6.0 秒，常用节奏是 1.2–2.5 秒。6 镜以上如果镜长全相同，编译直接报错。对白镜还要先落进第一节红线第 5 条。短句不要为了酝酿硬拉长。
 
-视频素材默认 `clip_audio: false`，模型只出画面。台词先按 `cast` 里的固定 `voice_id` 生成 16-bit wav，镜头写上 `audio`，编译会把这条路径写进剪辑稿，并按去掉首尾死静音后的实测时长再加 0.15 秒回填 `seconds`。没有台词的镜头不要填 `audio`。同一段视频上的后一刀按倍速承接上一刀用掉的素材，不要手写 `start`。倍速后的入点加本刀时长如果超出原素材，剪辑直接报错，避免尾部冻帧。音效绑 `on_choice_select` 或 `on_stamp_enter`，不要手算秒数。配乐是全片一条连续 BGM，人声用侧链压低。`music_drop` 可以写 `true`（段首骤停）、一个秒数，或 `on_choice_select` / `on_stamp_enter`，音乐在那个时刻停 0.35 秒。`camera` 可以写 `punch_in`，`speed` 可以写 1.25–1.35，转场可以写 `flash_black` 或 `whip_pan`。
+剪辑默认 `clip_audio: false`，使用独立配音。台词先按 `cast` 里的固定 `voice_id` 生成 16-bit WAV。镜头填写 `audio` 后，编译会写进剪辑稿，并按实测时长加 0.15 秒气口回填 `seconds`。无对白的镜头省略 `audio`。同一段视频上的后一刀按倍速承接上一刀用掉的素材，不要手写 `start`。倍速后的入点加本刀时长如果超出原素材，剪辑直接报错，避免尾部冻帧。音效绑 `on_choice_select` 或 `on_stamp_enter`，不要手算秒数。配乐是全片一条连续 BGM，人声用侧链压低。`music_drop` 可以写 `true`（段首骤停）、一个秒数，或 `on_choice_select` / `on_stamp_enter`，音乐在那个时刻停 0.35 秒。`camera` 可以写 `punch_in`，`speed` 可以写 1.25–1.35，转场可以写 `flash_black` 或 `whip_pan`。
 
-配音用阿里云 Qwen-Audio 3.1。86 个音色在 `references/qwen_tts_voices.json`，`cast` 里的每个角色必须声明 `gender`（`female` / `male`）并匹配 `voice_id` 对应音色的性别，编译与合成都会硬拦截性别错配。声音设计音色走 `qwen-audio-3.1-tts-plus`，系统精品音色走 `qwen-audio-3.1-tts-flash`，四个旗舰音色默认走 plus，也可以改成 flash。合成只传正向表演指令（支持 `cast.instruction` 与单镜 `shot.instruction` 逐句覆盖，不再带模型名或默认变调 `pitch`）。省略 `--rate` 时用语速表里的 speed。先生成并试听验收所有对白 wav，再编译 `storyboard.json` 把 `audio` 与实测时长透传进 `media_jobs.json`；当视频工作流配置了 `audio_node` 时，`media_gen.py video --audio` / `run-jobs` 会把首帧图与已验收 wav 一起送入音频驱动视频生成，最终成片仍保留原始高保真 wav 音轨。密钥只放环境变量 `DASHSCOPE_API_KEY`。工作区接口再加 `DASHSCOPE_WORKSPACE_ID`。不要把密钥写进仓库或作品目录。
+配音用阿里云 Qwen-Audio 3.1。86 个音色在 `references/qwen_tts_voices.json`，`cast` 里的每个角色必须声明 `gender`（`female` / `male`）并匹配 `voice_id` 对应音色的性别，编译与合成都会硬拦截性别错配。声音设计音色走 `qwen-audio-3.1-tts-plus`，系统精品音色走 `qwen-audio-3.1-tts-flash`，四个旗舰音色默认走 plus，也可以改成 flash。合成只传正向表演指令（支持 `cast.instruction` 与单镜 `shot.instruction` 逐句覆盖）。省略 `--rate` 时用语速表里的 speed。先生成并试听验收所有对白 WAV，再编译 `storyboard.json` 把 `audio` 与实测时长透传进 `media_jobs.json`。密钥从环境变量 `DASHSCOPE_API_KEY` 读取。工作区接口再加 `DASHSCOPE_WORKSPACE_ID`。
+
+秘塔 H3 的有对白分镜走图片加 WAV 的参考生成。`lip_sync: true` 指示镜头人物对口型，`lip_sync: false` 指示使用画外音。无对白的选择和引导镜默认生成静音视频。秘塔要求参考 WAV 为 2–15 秒，镜长按实测画面需求向上取整，至少 4 秒。音频参考与末帧锁定不能同时用。剪辑仍使用审核通过的独立 WAV。使用私有 ComfyUI 时，音频驱动须由其工作流提供 `audio_node`。[秘塔与 ComfyUI 接入](media-gen.md)
+
+未在配音后重跑 `compile_storyboard.py`，禁止执行 `media_gen.py run-jobs`。估算秒数不能代替实测对白。
 
 ```powershell
 python scripts/tts_cosyvoice.py --input "作品目录/storyboard.json"
-python scripts/compile_storyboard.py --input "作品目录/storyboard.json"
+python scripts/tts_cosyvoice.py --input "作品目录/storyboard.json" --shot V5
+python scripts/compile_storyboard.py --input "作品目录/storyboard.json" --check-refs
 python scripts/audit_audio.py --wav "作品目录/assets/voice_v01.wav" --expect speech
+python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso.json" run-jobs --jobs "作品目录/media_jobs.json" --resolution 480p
 ```
 
 对白里的英文名要先听一遍；中英混读发硬时，改成中文名或减少停顿标点。生成结果是 24000Hz、16-bit wav。角色戏不要用龙安风悦这类播报音色。
@@ -128,7 +138,7 @@ python scripts/audit_audio.py --wav "作品目录/assets/voice_v01.wav" --expect
 
 Gate A、B、C 只在第 4 步用户明确点头剧本之后启动。点头可以是没有阻断级之后的直接通过，也可以是打满 2 轮后用户对剩余争议的裁定。
 
-**Gate A。** 全身、正脸、三视图、换装和空镜齐了，并且看起来是同一套线、同一套颜色之后，才生成分镜首帧。
+**Gate A。** 核对本镜用到的定妆、服装和场景参考。人物五官、关键服饰和画风一致后，按镜头需要制作分镜图或把选好的参考图直接送给 H3。
 
 **Gate B。** 片段都落盘、还没烧字幕时：
 
@@ -145,4 +155,4 @@ python scripts/audit_audio.py --wav "作品目录/静音镜.wav" --expect silent
 
 有台词的音轨不能出现超过 0.5 秒的异常静音，句尾能量还没落下去就不能硬切。标成静音的镜头不能再带人声。
 
-**Gate C。** `promo_pack.py review` 按 `theme` 定亮度线：`noir_cinema` 38、`cyber_pop` 42、`ethereal_fantasy` 46、`editorial_magazine` 48、`warm_healing` 55。主体中部区域用同一条线。`check` 用账本里的 `dialogue_sha256` 对烧录字幕。对不上就红灯，先改 `storyboard.json` 再重抽该镜，然后重新编译。
+**Gate C。** 用 `promo_pack.py --workdir "作品目录" check --video-only` 验收本地成片。`review` 按 `theme` 定亮度线，主体中部区域用同一条线。机检核对独立配音的原文与各刀字幕，并用 `dialogue_sha256` 核对采用模型原声的镜头。实际听感、逐字口型和牌面可读性仍要人工复看。视频与图文发布包各按各自交付范围验收。

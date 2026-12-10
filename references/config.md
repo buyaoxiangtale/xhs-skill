@@ -2,6 +2,12 @@
 
 只读取本地 UTF-8 JSON 和本地素材，不下载文件、不访问账号、不执行发布。Python 3.10+，依赖 Pillow（支持 `Image.Resampling` 的版本）；启用 HTML/CSS 高质感渲染时使用本机 Playwright Chromium。
 
+全视频分镜使用独立的 `storyboard.json`。重新编译带对白 WAV 的分镜时，`video-edit.json` 的每段会得到相对于剪辑稿的 `audio` 路径、配音原文 `voice_text` 和实测镜长。`promo_pack.py check` 会比较同一段内各刀的字幕与 `voice_text`。旧剪辑稿可重新编译来补齐配音原文。`lip_sync: false` 表示画外音，画面可以按 `speed` 剪辑；`lip_sync: true` 的口型镜须保持原速。
+
+使用秘塔 H3 时，单镜 `video_refs` 是按提示词编号排列的工作目录相对图片路径数组。它从 `storyboard.json` 编译到 `media_jobs.json`，原图直接传给视频模型。`refs` 供 `prompt_frame` 生图使用。单镜可同时填写两组参考，或只用 `video_refs` 并省略 `prompt_frame`。示例见 [storyboard.example.json](../examples/storyboard.example.json)。
+
+生成清单会带上 `lip_sync` 与 `clip_audio`。秘塔批量生成按前者区分对口型和画外音，采用独立配音的对白镜须已有 WAV。仅验收本地视频时可用 `promo_pack.py check --video-only`。
+
 ## 顶层字段
 
 | 字段 | 用途 |

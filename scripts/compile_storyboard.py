@@ -270,6 +270,15 @@ def _resolve_effects(effects, seconds: float, cuts: list[dict], where: str):
     return resolved
 
 
+def _picture_follows_lips(shot: dict) -> bool:
+    """正脸口型或带对白的非特写跟原声走；手部、桌面、道具特写是画外音。"""
+    if isinstance(shot.get("lip_sync"), bool):
+        return shot["lip_sync"]
+    if not str(shot.get("audio") or "").strip():
+        return False
+    return shot.get("shot_size") != "detail"
+
+
 def _apply_motion(shot: dict, cuts: list[dict], where: str) -> None:
     camera = shot.get("camera")
     if isinstance(camera, str):
@@ -288,6 +297,10 @@ def _apply_motion(shot: dict, cuts: list[dict], where: str) -> None:
     if speed not in (None, ""):
         if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 1 <= float(speed) <= 1.5:
             raise StoryboardError(f"{where}.speed 必须在 1 到 1.5 之间")
+        if float(speed) > 1.0 and _picture_follows_lips(shot):
+            raise StoryboardError(
+                f"{where} 开了 lip_sync，禁止设置 speed > 1.0，否则画面加速后口型会与原声错位"
+            )
         for cut in cuts:
             cut["speed"] = float(speed)
     motion = shot.get("motion")
@@ -320,7 +333,7 @@ def _enforce_scene_outfits(shots: list) -> None:
     last: dict[str, tuple[str, str]] = {}
     changed: set[str] = set()
     for shot, block in zip(shots, blocks):
-        for ref in shot.get("refs") or []:
+        for ref in [*(shot.get("refs") or []), *(shot.get("video_refs") or [])]:
             text = str(ref).replace("\\", "/")
             match = _OUTFIT_RE.search(text)
             if not match:
@@ -443,6 +456,13 @@ def compile_storyboard(
                 continue
             if not (source.parent / rel).is_file():
                 missing_refs.append(f"{shot_id} {rel}")
+        raw_video_refs = shot.get("video_refs", [])
+        if not isinstance(raw_video_refs, list):
+            raise StoryboardError(f"{where}.video_refs 必须是数组")
+        video_refs = [_safe_relative(item, f"{where}.video_refs", _IMAGE_SUFFIXES) for item in raw_video_refs]
+        for rel in video_refs:
+            if not (source.parent / rel).is_file():
+                missing_refs.append(f"{shot_id} {rel}")
         end_raw = shot.get("end_frame") or shot.get("prompt_end_frame") or ""
         if shot.get("end_frame") not in (None, "") and shot.get("prompt_end_frame") not in (None, ""):
             if str(shot.get("end_frame")).strip() != str(shot.get("prompt_end_frame")).strip():
@@ -490,6 +510,7 @@ def compile_storyboard(
         }
         if audio_rel:
             segment["audio"] = audio_rel
+            segment["voice_text"] = subtitle
         if shot.get("audio_lead_in"):
             segment["audio_lead_in"] = shot["audio_lead_in"]
         if shot.get("audio_tail"):
@@ -518,19 +539,24 @@ def compile_storyboard(
                 raise StoryboardError(f"{where} 引用了未定义道具 {prop_id}")
             prop_notes.append(f"{prop_id}: {prop['appearance']}")
         prop_line = (" Keep these props exactly: " + "; ".join(prop_notes) + ".") if prop_notes else ""
+        frame_prompt = shot.get("prompt_frame") or ""
         job = {
             "shot_id": shot_id,
             "style_id": style_id,
             "dialogue": subtitle.strip(),
             "dialogue_sha256": mg.dialogue_sha256(subtitle) if subtitle.strip() else "",
+            "lip_sync": shot.get("lip_sync") is True,
+            "clip_audio": any(cut.get("clip_audio") for cut in cuts),
             "video": video,
             "refs": refs,
-            "frame_prompt": (shot.get("prompt_frame") or "") + prop_line,
+            "frame_prompt": "" if video_refs and not frame_prompt.strip() else frame_prompt + prop_line,
             "video_prompt": video_prompt + prop_line,
             "last_frame_from": last_from,
         }
         if complexity:
             job["complexity"] = complexity
+        if video_refs:
+            job["video_refs"] = video_refs
         if frame_seed is not None:
             job["frame_seed"] = frame_seed
         if video_seed is not None:
@@ -616,7 +642,7 @@ def _viewer_lines(row: dict) -> list[str]:
     return lines
 
 
-def render_blind_timeline(data: dict) -> str:
+def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str:
     """A viewer-only timeline. Understanding notes and generation prompts are omitted."""
     shots = data.get("shots") if isinstance(data, dict) else None
     if not isinstance(shots, list):
@@ -639,7 +665,7 @@ def render_blind_timeline(data: dict) -> str:
     for index, shot in enumerate(shots, 1):
         if not isinstance(shot, dict):
             raise StoryboardError(f"镜头 {index} 必须是对象")
-        seconds = shot.get("seconds")
+        seconds = segments[index - 1]["seconds"] if segments is not None else shot.get("seconds")
         duration = float(seconds) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else 0.0
         start, end = cursor, cursor + duration
         cursor = end
@@ -693,7 +719,7 @@ def main(argv: list[str] | None = None) -> int:
     (outdir / "video-edit.json").write_text(json.dumps(edit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (outdir / "media_jobs.json").write_text(json.dumps(jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     timeline = outdir / "blind_review_timeline.md"
-    timeline.write_text(render_blind_timeline(data), encoding="utf-8")
+    timeline.write_text(render_blind_timeline(data, edit["segments"]), encoding="utf-8")
     print(json.dumps({
         "video_edit": str(outdir / "video-edit.json"),
         "media_jobs": str(outdir / "media_jobs.json"),

@@ -2,6 +2,32 @@
 
 当原作缺少封面、背景、角色差分表情或 9:16 动态开场 CG 时，Agent 可通过 `scripts/media_gen.py` 调用你本机配置好的私有 ComfyUI 服务（生图 `:8188`、视频 `:8189`），**所有服务器 IP、账号与远端路径均保存在仓库外置文件中，绝不进入 Git 开源仓库**。
 
+## 秘塔 MiniMax-H3 图片与配音参考
+
+在外置私有配置设置 `video.provider: "metaso"`，或在 `video` / `run-jobs` 上用 `--provider metaso`。将 `METASO_API_KEY` 放在本机环境变量或外置私有配置同级的 `.env`。默认 `480p`、`9:16`，默认开启 Context IR。清晰度可用 `--resolution 768P`、`--resolution 1080p` 或 `--resolution 2K` 切换。
+
+```powershell
+python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso.json" video `
+  --first-frame "作品目录/assets/frame_09.png" --audio "作品目录/assets/voice_v09.wav" `
+  --prompt-file "作品目录/镜头提示词.txt" --duration 5 --resolution 480p `
+  --output "作品目录/秘塔试片/V9_480p.mp4"
+```
+
+H3 可以直接用人物定妆、服装、空镜或道具参考生视频。重复传入 `--ref`，在提示词里用「图片1」「图片2」写清每张图的用途。下面让图片1管人物，图片2管场景，WAV 管对白。
+
+```powershell
+python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso.json" video `
+  --ref "作品目录/assets/ref_adrian_face.png" --ref "作品目录/assets/bg_penthouse_night.png" `
+  --audio "作品目录/assets/voice_v09.wav" --prompt "图片1是 Adrian 的脸与发型，图片2是深夜顶层公寓。拍胸口以上近景，他看向手上的手机。" `
+  --duration 4 --resolution 480p --output "作品目录/秘塔试片/V9_多参考.mp4"
+```
+
+- 普通参考图传作 `reference_image`。图片编号按 `--first-frame`、各 `--ref`、`--last-frame` 的顺序。三类图合计最多 9 张。只放当前镜头用得到的图，通常每项用途选一张清楚的参考。
+- 带 WAV 时，用 `reference_audio`，音频须在 2–15 秒。若同时给了 `--first-frame`，该图以图片1作为构图参考，H3 会重新构图。`--last-frame` 适用于无音频参考的请求。需要明确控制一张起始或终点画面时，可以用首帧或尾帧搭配人物参考图，把配音留到剪辑。
+- 批量制作时把直传图写到单镜 `video_refs`。仅用这些图生成时可省略 `prompt_frame`。要先构图并保留角色定妆图作为额外参考时，可同时写 `prompt_frame`、`refs` 和 `video_refs`。`run-jobs` 使用清单里的 `audio` 和 `clip_seconds`，时长向上取整且至少 4 秒。逐镜核对台词与口型，必要时在剪辑里对齐后使用原始 WAV。
+
+输出旁的 `*.metaso.json` 记录异步任务 ID 和用量。因断线或轮询超时需要恢复时，用原命令、原素材和同一输出路径继续。测试新分辨率时用新的输出文件名。生成视频和提示词账本保存至本地。[秘塔 H3 API 文档](https://metaso.cn/minimax-h3/api-docs)
+
 ---
 
 ## 一、外置私有配置（零泄露隔离）
@@ -44,7 +70,9 @@ python scripts/media_gen.py audit-clips --dir assets --output clips_audit_sheet.
 python scripts/media_gen.py run-jobs --jobs "作品目录/media_jobs.json" --shot V5
 ```
 
-`run-jobs` 会把清单里的 `style_id`、`dialogue`、`audio`（需在 `video.t2v` 配置 `audio_node`）原样传给每一镜，并按 `clip_seconds`（已含倍速与安全余量）和 `video.t2v.fps` / `frame_step` 自动换算生成帧数 `length`，避免超长台词截断或短镜浪费算力。输出文件已经存在时会跳过，加 `--overwrite` 才重抽。`XHS_IMAGE_BASE_URL` 可以以 `/v1` 结尾，生图地址不会再拼成 `/v1/v1`。响应里有 `b64_json` 就解码，只有 `url` 时再下载，下载地址不附带 API Key。`default_complexity` 留空时不把 `complexity` 放进请求；`t2i` 和 `edit` 都可以用 `--complexity` 覆盖。画风锁按词边界检查，`no 3d render` 这类否定句不会被当成跨画风词。
+`video.t2v.audio_upload_endpoint` 默认 `/upload/image`（表单字段 `image`，兼容 ComfyUI）。服务端要求独立音频上传时改成 `/upload/audio`（表单字段 `audio`）。`run-jobs` 会把清单里的 `style_id`、`dialogue`、`audio`（需在 `video.t2v` 配置 `audio_node`）原样传给每一镜，并按 `clip_seconds`（已含倍速与安全余量）和 `video.t2v.fps` / `frame_step` 自动换算生成帧数 `length`，避免超长台词截断或短镜浪费算力。输出文件已经存在时会跳过，加 `--overwrite` 才重抽。`XHS_IMAGE_BASE_URL` 可以以 `/v1` 结尾，生图地址不会再拼成 `/v1/v1`。响应里有 `b64_json` 就解码，只有 `url` 时再下载，下载地址不附带 API Key。`default_complexity` 留空时不把 `complexity` 放进请求；`t2i` 和 `edit` 都可以用 `--complexity` 覆盖。画风锁按词边界检查，`no 3d render` 这类否定句不会被当成跨画风词。
+
+上传回执只能验证文件已进入 ComfyUI 输入目录。H3 的 `MiniMaxH3ImageToVideo`（FL2VA）接收首尾帧，音频参考使用另一套 Ref2VA 权重和 `MiniMaxH3ReferenceToVideo` 节点。原生 Ref2VA 需要配置 `audio_vae` 和 `ref_audios`，并在提示词中使用 `<Audio 1>`。通用 `audio_node` 只适用于输入字段与该配置相符的工作流。正式更换工作流前，先用一张参考图和一句台词验证实际产出，并在剪辑时保留已验收的原始 WAV。 [ComfyUI 原生工作流](https://docs.comfy.org/tutorials/video/minimax/minimax-h3-native)
 
 ### 1. 文生图（`t2i`，`:8188`）
 宽高须为 **32 的倍数**（默认 `864×1536` 适合竖版底图，也可指定 `960×1280` 严格 3:4）：

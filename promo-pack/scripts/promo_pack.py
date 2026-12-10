@@ -376,7 +376,8 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
                     "", "## 全视频故事 → 坏结局 → 平台弹窗 SOP 质检", "",
                     f"- 总时长：{sop_report['metrics']['total_seconds']}s（推荐 35–55s，上限 60s）",
                     f"- 全视频片段占比：{round(sop_report['metrics']['video_cut_ratio'] * 100)}%",
-                    f"- 互动选错时刻：{sop_report['metrics']['choice_start_seconds']}s",
+                    f"- 选项露出时刻：{sop_report['metrics']['choice_start_seconds']}s",
+                    f"- 互动选错时刻：{sop_report['metrics']['choice_selected_seconds']}s",
                     f"- 坏结局爆发时刻：{sop_report['metrics']['be_start_seconds']}s（坏结局数量：{sop_report['metrics']['be_count']} 个）",
                     f"- 结尾平台弹窗露出时刻：{sop_report['metrics']['cta_start_seconds']}s",
                 ]
@@ -821,9 +822,12 @@ def cmd_check(args) -> int:
     def chk(name, ok, detail=""):
         results.append((name, bool(ok), detail))
 
+    video_only = getattr(args, "video_only", False)
     manifest = out / "images_manifest.json"
-    made = load_json(manifest, default={}) if manifest.exists() else {}
-    chk("图片清单", bool(made), "缺少图片清单" if not made else "")
+    made = {}
+    if not video_only:
+        made = load_json(manifest, default={}) if manifest.exists() else {}
+        chk("图片清单", bool(made), "缺少图片清单" if not made else "")
     for pname, files in made.items():
         prof = profiles.get(pname, {})
         n = len(files)
@@ -882,12 +886,19 @@ def cmd_check(args) -> int:
         chk("视频字幕与镜内题字已核对数字和模板", not issues, " / ".join(issues))
     synced = [s for s in shots if s.get("audio")]
     if synced:
-        bad = [s for s in synced if not s.get("voice_text") or (s.get("caption") or "").strip()
-               != (s.get("voice_text") or "").strip()]
-        chk("声画同步（字幕=配音原文）", not bad,
+        bad = []
+        for shot in synced:
+            spoken = (shot.get("voice_text") or "").strip()
+            captions = {(cut.get("subtitle") or "").strip() for cut in shot.get("cuts", [])}
+            captions.discard("")
+            if not captions and shot.get("caption"):
+                captions.add(shot["caption"].strip())
+            if not spoken or captions != {spoken}:
+                bad.append(shot)
+        chk("字幕与配音文本一致", not bad,
             f"{len(synced)} 句中 {len(bad)} 句不符"
-            + (f"：{bad[0].get('caption', '')[:14]}…" if bad else ""))
-    for pid in pack.get("platforms", ["xhs"]):
+            + (f"：{(bad[0].get('voice_text') or bad[0].get('purpose') or bad[0].get('caption', ''))[:14]}…" if bad else ""))
+    for pid in [] if video_only else pack.get("platforms", ["xhs"]):
         f = copy_dir / f"{pid}.md"
         if not f.exists():
             chk(f"文案[{pid}]", False, "未生成（跑 copy）")
@@ -919,12 +930,13 @@ def cmd_check(args) -> int:
     for name, ok, detail in results:
         lines.append(f"- {'✅' if ok else '❌'} {name}" + (f"　{detail}" if detail else ""))
     pub = out / "发布单.md"
-    if pub.exists():
+    if pub.exists() and not video_only:
         old = pub.read_text("utf-8")
         old = old.split("## 机检结果", 1)[0]
         pub.write_text(old.rstrip() + "\n\n" + "\n".join(lines), "utf-8")
     say("\n".join(lines))
-    say("结论：" + ("✅ 全绿，可交付" if passed else "❌ 有红灯，先修再交"))
+    success = "✅ 视频机检通过，可交审片" if video_only else "✅ 全绿，可交付"
+    say("结论：" + (success if passed else "❌ 有红灯，先修再交"))
     return 0 if passed else 1
 
 
@@ -1224,6 +1236,7 @@ def main() -> int:
     p = sub.add_parser("copy"); p.add_argument("--llm", action="store_true",
                                                help="用大模型生成（花配额，先确认）")
     p = sub.add_parser("check"); p.add_argument("--profile", default="vertical_916")
+    p.add_argument("--video-only", action="store_true", help="仅验收视频、分镜与配音，供本地审片")
     p = sub.add_parser("read-ifline", help="读取全路线剧本或指定发布快照")
     target = p.add_mutually_exclusive_group(required=True)
     target.add_argument("--release"); target.add_argument("--project", type=int)

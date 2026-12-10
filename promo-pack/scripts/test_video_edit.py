@@ -84,12 +84,14 @@ class VideoEditTests(unittest.TestCase):
             "purpose": "独立配音",
             "seconds": 1.2,
             "audio": "voice.wav",
+            "voice_text": "好。",
             "shots": [{"image": "clue.png", "subtitle": "好。", "speaker": "她"}],
         }]}
         plan = self.prepare()
         segment = plan["edit_segments"][0]
         self.assertEqual(segment["seconds"], 1.2)
         self.assertTrue(segment["audio"].endswith("voice.wav"))
+        self.assertEqual(segment["voice_text"], "好。")
         self.assertFalse(segment["voice_sets_duration"])
         self.assertEqual(timing(plan["edit_segments"], 30, 60), [36])
 
@@ -230,6 +232,8 @@ class VideoEditTests(unittest.TestCase):
                             "stamp": {"badge": "BAD END", "title": "坏结局：满盘皆输"}, "caption": "none"}]},
                 {"stage": "cta", "purpose": "结尾弹窗引导", "seconds": 6.0, "music": 0.95,
                  "shots": [{"at": 0, "video": clip_with_audio.name, "clip_audio": True, "caption": "none",
+                            "context_hook": "如果刚才选了另一条路？"},
+                           {"at": 0.25, "video": clip_with_audio.name, "clip_audio": True, "caption": "none",
                             "cta_card": {"brand": "if_line", "title": "不服这个结局？", "button": "来写你的剧情"}}]},
             ],
         }
@@ -241,8 +245,9 @@ class VideoEditTests(unittest.TestCase):
         self.assertEqual(report["metrics"]["video_cut_ratio"], 1.0)
         self.assertEqual(parsed["edit_segments"][1]["cuts"][1]["start"], 3.0)
         self.assertEqual(report["metrics"]["choice_start_seconds"], 10.0)
+        self.assertEqual(report["metrics"]["choice_selected_seconds"], 13.0)
         self.assertEqual(report["metrics"]["be_start_seconds"], 22.0)
-        self.assertEqual(report["metrics"]["cta_start_seconds"], 30.0)
+        self.assertEqual(report["metrics"]["cta_start_seconds"], 31.5)
 
         track = compose_audio(parsed["edit_segments"], counts, 30, parsed["edit_music"], self.dir)
         loud_ok, _ = sfx.audio_loudness(track)
@@ -265,7 +270,7 @@ class VideoEditTests(unittest.TestCase):
         bad_order = json.loads(json.dumps(story_data))
         bad_order["segments"][0]["shots"][0]["cta_card"] = {"title": "if_line 抢跑弹窗"}
         bad_order["segments"][4]["stage"] = "story"
-        bad_order["segments"][4]["shots"][0].pop("cta_card")
+        bad_order["segments"][4]["shots"][1].pop("cta_card")
         self.edit.write_text(json.dumps(bad_order, ensure_ascii=False), "utf-8")
         bad_parsed = read_edit(self.edit, self.pack)
         bad_counts = timing(bad_parsed["edit_segments"], 30, 60)
@@ -349,4 +354,47 @@ class VideoEditTests(unittest.TestCase):
         }]}]
         issues = ledger_dialogue_issues(self.dir, shots)
         self.assertTrue(any("不一致" in item for item in issues))
+
+    def test_global_bgm_sidechain_crosses_into_a_silent_shot(self):
+        try:
+            sfx.find_ffmpeg()
+        except RuntimeError:
+            self.skipTest("ffmpeg unavailable")
+        voice = self.dir / "voice.wav"
+        sfx.run_checked([
+            "-f", "lavfi", "-i", "sine=frequency=220:duration=1:sample_rate=48000",
+            "-c:a", "pcm_s16le", str(voice),
+        ], what="合成测试对白")
+        bgm = sfx.make_bgm_loop(self.dir, bar_seconds=1.0)
+        shots = [
+            {
+                "purpose": "有声",
+                "audio": str(voice),
+                "music_level": 0.35,
+                "music_drop": False,
+                "effects": [],
+                "cuts": [{"at": 0.0}],
+            },
+            {
+                "purpose": "空镜",
+                "music_level": 0.35,
+                "music_drop": False,
+                "effects": [],
+                "cuts": [{"at": 0.0}],
+            },
+        ]
+        counts = [30, 30]
+        track = compose_audio(shots, counts, 30, str(bgm), self.dir)
+        promo = self.dir / "promo.mp4"
+        sfx.run_checked([
+            "-f", "lavfi", "-i", "color=c=black:s=64x64:r=30:d=2",
+            "-i", str(track),
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+            str(promo),
+        ], what="封装测试成片")
+        extracted = self.dir / "promo_audio.wav"
+        sfx.run_checked(["-i", str(promo), "-vn", "-c:a", "pcm_s16le", str(extracted)], what="抽出成片音轨")
+        self.assertAlmostEqual(sfx.audio_duration(str(track)), 2.0, delta=0.08)
+        self.assertAlmostEqual(sfx.audio_duration(str(extracted)), sfx.audio_duration(str(track)), delta=0.08)
+        self.assertTrue(sfx.audio_loudness(str(track))[0])
 

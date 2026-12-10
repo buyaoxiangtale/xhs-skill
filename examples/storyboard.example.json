@@ -1,6 +1,7 @@
 {
   "style_id": "kr_manhwa_luxury",
   "theme": "noir_cinema",
+  "provider": "metaso",
   "sop_mode": "story_be_cta",
   "lang": "zh",
   "accent": "#d4b88c",
@@ -36,15 +37,14 @@
       "speaker": "",
       "subtitle": "",
       "lip_sync": false,
-      "refs": [
+      "video_refs": [
         "assets/ref_evelyn_face.png",
         "assets/bg_dining_night.png"
       ],
       "prop_ids": [
         "folder"
       ],
-      "prompt_frame": "She sits at the table before closing the folder.",
-      "prompt_video": "She closes the folder once and looks toward the door."
+      "prompt_video": "图片1参考 Evelyn 的五官和发型。图片2参考餐厅和夜间灯光。她坐在餐桌旁，合上文件夹，抬眼看向门口。"
     },
     {
       "id": "V5",

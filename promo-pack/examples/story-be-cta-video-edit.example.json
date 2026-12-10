@@ -8,16 +8,17 @@
   "segments": [
     {
       "stage": "story",
-      "purpose": "第一幕（0-4.8s）：建立主角付出与悬念（前3秒零Logo、零弹窗），H3原生台词交代动机",
+      "purpose": "第一幕（0-4.8s）：建立主角的付出与悬念，画外音交代她的期待",
       "seconds": 4.8,
+      "audio": "assets/voice_v01.wav",
+      "voice_text": "熬过这最后一关，他答应过的承诺就该兑现了吧。",
       "music": 0.85,
       "shots": [
         {
           "at": 0.0,
           "video": "assets/clip_01_setup.mp4",
           "start": 0.0,
-          "clip_audio": true,
-          "clip_gain": 1.0,
+          "clip_audio": false,
           "speaker": "主角",
           "subtitle": "熬过这最后一关，他答应过的承诺就该兑现了吧。",
           "caption": "subtitle"

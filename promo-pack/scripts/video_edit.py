@@ -170,7 +170,7 @@ def read_edit(path, pack):
     for i, segment in enumerate(segments, 1):
         where = f"段 {i}"
         fields(segment, {"scene", "purpose", "seconds", "tail", "music", "effects", "shots", "stage",
-                         "audio_lead_in", "audio_tail", "music_drop", "audio"}, where)
+                         "audio_lead_in", "audio_tail", "music_drop", "audio", "voice_text"}, where)
         stage = segment.get("stage")
         if stage is not None and stage not in {"hook", "story", "choice", "be", "be1", "be2", "rewrite", "cta"}:
             raise ValueError(f"{where}.stage 仅支持 hook / story / choice / be / be1 / be2 / rewrite / cta")
@@ -188,7 +188,12 @@ def read_edit(path, pack):
             voice = voices.get(index - 1)
         if segment.get("audio"):
             audio_path = media(segment["audio"], where, "audio")
-            voice = {"path": audio_path, "text": ""}
+            voice_text = segment.get("voice_text", "")
+            if not isinstance(voice_text, str):
+                raise ValueError(f"{where}.voice_text 应为文字")
+            voice = {"path": audio_path, "text": voice_text}
+        elif "voice_text" in segment:
+            raise ValueError(f"{where}.voice_text 须对应本段的 audio")
         if voice and "seconds" in segment and index is not None:
             raise ValueError(f"{where} 有配音，请用 tail 留停顿")
         if not voice and "tail" in segment:
@@ -416,9 +421,47 @@ def clip_audio_placements(shots, counts, fps):
     return placements
 
 
+def _music_gain_expr(plan: list[dict]) -> str:
+    """Piecewise bed gain on the global timeline. Later ranges win shared edges; drops mute 0.35s."""
+    expr = "0"
+    for item in reversed(plan):
+        start = item["start"]
+        end = start + item["duration"]
+        expr = f"if(between(t,{start:.3f},{end:.3f}),{item['gain']:.6f},{expr})"
+    for item in plan:
+        drop = item["drop"]
+        if drop is False:
+            continue
+        drop_at = item["start"] + (0.0 if drop is True else float(drop))
+        drop_end = min(item["start"] + item["duration"], drop_at + 0.35)
+        if drop_end <= drop_at:
+            continue
+        expr = f"if(between(t,{drop_at:.3f},{drop_end:.3f}),0,{expr})"
+    return expr
+
+
+def _mix_global_bed(foreground: Path, music, plan: list[dict], total: float, dest: Path) -> None:
+    fade = min(0.08, total / 3)
+    fade_out = max(0.0, total - fade)
+    volume = f"volume='{_music_gain_expr(plan)}':eval=frame"
+    graph = (
+        f"[1:a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration={total:.6f},{volume},"
+        f"afade=t=in:d={fade:.4f},afade=t=out:st={fade_out:.5f}:d={fade:.4f}[bed];"
+        "[0:a]asplit=2[sc1][sc2];"
+        "[bed][sc1]sidechaincompress=threshold=0.08:ratio=2.5:attack=40:release=400[duck];"
+        "[duck][sc2]amix=inputs=2:normalize=0,alimiter=limit=0.95:latency=1:level=0[a]"
+    )
+    sfx.run_checked([
+        "-i", str(foreground), "-stream_loop", "-1", "-i", str(music),
+        "-filter_complex", graph, "-map", "[a]", "-t", f"{total:.6f}",
+        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(dest),
+    ], what="全片配乐侧链")
+
+
 def compose_audio(shots, counts, fps, music, tmp):
-    segments = []
-    elapsed = 0
+    foregrounds = []
+    plan = []
+    elapsed = 0.0
     music_seconds = sfx.audio_duration(music) if music else 0
     music_db = sfx.audio_loudness(music)[1] if music else 0
     clip_db_cache = {}
@@ -459,66 +502,33 @@ def compose_audio(shots, counts, fps, music, tmp):
             args += ["-i", cue["path"]]
             filters.append(f"[{in_idx}:a]volume={cue['gain']},adelay={round(cue['at'] * 1000)}:all=1[a{in_idx}]")
             lanes.append(f"[a{in_idx}]")
-        bed_label = None
-        if music and shot["music_level"] > 0:
+        filters.append("".join(lanes) + f"amix=inputs={len(lanes)}:normalize=0,"
+                       "alimiter=limit=0.95:latency=1:level=0[a]")
+        dest = tmp / f"fg_{i:02d}.wav"
+        sfx.run_checked([*args, "-filter_complex", ";".join(filters), "-map", "[a]", "-t", f"{duration:.6f}",
+                         "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(dest)], what=f"前景混音 {i+1}")
+        foregrounds.append(dest)
+        gain = float(shot["music_level"]) if music else 0.0
+        if music and gain > 0:
             if music_seconds <= 0:
                 raise ValueError("无法读取配乐长度")
-            gain = shot["music_level"]
             if spoken_levels:
                 ref_db = min(spoken_levels)
                 gain = min(gain, 10 ** ((ref_db - 16 - music_db) / 20))
-            in_idx = sum(1 for tok in args if tok == "-i")
-            args += ["-stream_loop", "-1", "-ss", f"{elapsed % music_seconds:.5f}", "-i", music]
-            volume = f"volume={gain:.6f}"
-            drop = shot.get("music_drop", False)
-            if drop is not False:
-                drop_at = 0.0 if drop is True else float(drop)
-                volume = (
-                    f"volume='if(between(t,{drop_at:.3f},{drop_at + 0.35:.3f}),0,{gain:.6f})':eval=frame"
-                )
-            fades = ""
-            if i == 0:
-                fade = min(.08, duration / 3)
-                fades += f",afade=t=in:d={fade:.4f}"
-            if i == len(shots) - 1:
-                fade = min(.08, duration / 3)
-                fades += f",afade=t=out:st={max(0.0, duration - fade):.5f}:d={fade:.4f}"
-            filters.append(
-                f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,{volume},"
-                f"atrim=duration={duration:.6f}{fades}[bed]"
-            )
-            bed_label = "[bed]"
-        content = lanes[1:]
-        if bed_label and content:
-            if len(content) == 1:
-                sidechain = content[0]
-            else:
-                filters.append("".join(content) + f"amix=inputs={len(content)}:normalize=0[scraw]")
-                sidechain = "[scraw]"
-            filters.append(f"{sidechain}asplit=2[sc1][sc2]")
-            filters.append(
-                f"{bed_label}[sc1]sidechaincompress=threshold=0.08:ratio=2.5:"
-                "attack=40:release=400[duck]"
-            )
-            filters.append(
-                "[0:a][duck][sc2]amix=inputs=3:normalize=0,"
-                "alimiter=limit=0.95:latency=1:level=0[a]"
-            )
-        elif bed_label:
-            filters.append(
-                f"[0:a]{bed_label}amix=inputs=2:normalize=0,"
-                "alimiter=limit=0.95:latency=1:level=0[a]"
-            )
-        else:
-            filters.append("".join(lanes) + f"amix=inputs={len(lanes)}:normalize=0,"
-                           "alimiter=limit=0.95:latency=1:level=0[a]")
-        dest = tmp / f"edit_{i:02d}.wav"
-        sfx.run_checked([*args, "-filter_complex", ";".join(filters), "-map", "[a]", "-t", f"{duration:.6f}",
-                         "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(dest)], what=f"剪辑混音 {i+1}")
-        segments.append(dest)
+        plan.append({
+            "start": elapsed,
+            "duration": duration,
+            "gain": gain,
+            "drop": shot.get("music_drop", False),
+        })
         elapsed += duration
+    foreground = tmp / "foreground_track.wav"
+    sfx.mix_concat(foregrounds, foreground, fades=False)
     track = tmp / "edit_track.wav"
-    sfx.mix_concat(segments, track, fades=False)
+    if music and any(item["gain"] > 0 for item in plan):
+        _mix_global_bed(foreground, music, plan, elapsed, track)
+    else:
+        foreground.replace(track)
     return track
 
 
@@ -743,6 +753,7 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
 
     offset_sec = 0.0
     choice_start = None
+    choice_selected = None
     be_start = None
     cta_start = None
     be_stamps = 0
@@ -757,11 +768,6 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
             be_segments += 1
             if be_start is None:
                 be_start = offset_sec
-        if stage == "choice" and choice_start is None:
-            choice_start = offset_sec
-        if stage == "cta" and cta_start is None:
-            cta_start = offset_sec
-
         for cut, begin, _ in cut_frames(seg, count):
             total_cuts += 1
             if cut.get("video"):
@@ -771,8 +777,12 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
                 be_stamps += 1
                 if be_start is None:
                     be_start = cut_t
-            if cut.get("choice_overlay") and choice_start is None:
-                choice_start = cut_t
+            choice = cut.get("choice_overlay")
+            if choice:
+                if choice_start is None:
+                    choice_start = cut_t
+                if choice_selected is None and choice.get("selected") is not None:
+                    choice_selected = cut_t
             if (cut.get("cta_card") or cut.get("rewrite_box")) and cta_start is None:
                 cta_start = cut_t
             if cut_t < 3.0:
@@ -798,11 +808,13 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
     elif be_start < 18.0:
         warnings.append(f"坏结局开始于 {be_start:.1f}s（< 18s），建议前期先充分铺垫故事冲突再触发坏结局。")
 
-    if choice_start is not None and be_start is not None and choice_start >= be_start:
-        errors.append(f"互动选项（{choice_start:.1f}s）必须在坏结局（{be_start:.1f}s）之前出现，才能演出“选错通向坏结局”。")
+    if choice_selected is None:
+        errors.append("story_be_cta 缺少选中坏结局选项的画面。")
+    elif be_start is not None and choice_selected >= be_start:
+        errors.append(f"互动选错（{choice_selected:.1f}s）必须发生在坏结局（{be_start:.1f}s）之前。")
 
     if cta_start is None:
-        errors.append("story_be_cta 缺少结尾引导段（stage=cta 或 cut.cta_card / rewrite_box）。")
+        errors.append("story_be_cta 缺少结尾引导卡（cta_card 或 rewrite_box）。")
     elif be_start is not None and cta_start <= be_start:
         errors.append(f"结尾平台弹窗（{cta_start:.1f}s）必须在坏结局（{be_start:.1f}s）之后弹出，避免提前切走故事。")
 
@@ -817,6 +829,7 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
             "total_seconds": round(total_sec, 2),
             "be_count": be_count,
             "choice_start_seconds": round(choice_start, 2) if choice_start is not None else None,
+            "choice_selected_seconds": round(choice_selected, 2) if choice_selected is not None else None,
             "be_start_seconds": round(be_start, 2) if be_start is not None else None,
             "cta_start_seconds": round(cta_start, 2) if cta_start is not None else None,
             "rewrite_start_seconds": round(cta_start, 2) if cta_start is not None else None,

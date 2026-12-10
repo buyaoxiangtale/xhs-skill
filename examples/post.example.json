@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "$comment": "全视频分镜与秘塔 H3 的 video_refs 示例见同目录 storyboard.example.json。",
   "work_title": "《作品名》",
   "theme": "noir_cinema",
   "renderer": "html",

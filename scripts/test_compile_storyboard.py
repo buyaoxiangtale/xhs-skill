@@ -96,6 +96,25 @@ class CompileStoryboardTests(unittest.TestCase):
             self.assertEqual(saved["style_id"], "kr_manhwa_luxury")
             self.assertTrue((root / "blind_review_timeline.md").is_file())
 
+    def test_video_refs_survive_compilation_without_triggering_a_frame_edit(self):
+        shot = _shot(1, "medium", 4.0)
+        shot.pop("prompt_frame")
+        shot.pop("refs")
+        shot["video_refs"] = ["assets/ref_face.png", "assets/bg.webp"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "storyboard.json"
+            with self.assertRaisesRegex(cs.StoryboardError, "参考图不存在"):
+                cs.compile_storyboard(self.story([shot]), source=source, check_refs=True)
+            (root / "assets").mkdir()
+            for rel in shot["video_refs"]:
+                (root / rel).touch()
+            _, jobs = cs.compile_storyboard(self.story([shot]), source=source, check_refs=True)
+            job = jobs["jobs"][0]
+            self.assertEqual(job["video_refs"], shot["video_refs"])
+            self.assertEqual(job["frame_prompt"], "")
+            self.assertIn("cream acquisition folder", job["video_prompt"])
+
     def test_blind_timeline_shows_only_what_the_viewer_reads(self):
         line = "好……这五年的情分，今天两清。"
         payload = self.story([
@@ -253,6 +272,11 @@ class CompileStoryboardTests(unittest.TestCase):
             edit, _jobs = cs.compile_storyboard(self.story([voiced]), source=root / "storyboard.json")
             self.assertEqual(edit["segments"][0]["seconds"], 1.25)
             self.assertEqual(edit["segments"][0]["audio"], "assets/line.wav")
+            self.assertEqual(edit["segments"][0]["voice_text"], voiced["subtitle"])
+            voiced["lip_sync"] = False
+            voiced["speed"] = 1.25
+            vo_edit, _jobs = cs.compile_storyboard(self.story([voiced]), source=root / "storyboard.json")
+            self.assertEqual(vo_edit["segments"][0]["shots"][0]["speed"], 1.25)
 
             lead = array.array("h", [0] * int(rate * 0.25))
             with wave.open(str(folder / "lead.wav"), "wb") as handle:
@@ -336,6 +360,17 @@ class CompileStoryboardTests(unittest.TestCase):
         payload["cast"] = [{"id": "Evelyn", "gender": "female", "voice_id": "aliyun_vd_female_mature_cold"}]
         _edit, jobs = cs.compile_storyboard(payload, source=Path("storyboard.json"))
         self.assertAlmostEqual(jobs["jobs"][0]["clip_seconds"], 5.2, places=2)
+
+    def test_lip_sync_rejects_speed_above_realtime(self):
+        synced = _shot(1, "medium", 3.0, "签字。", lip=True)
+        synced["speed"] = 1.25
+        with self.assertRaisesRegex(cs.StoryboardError, "lip_sync"):
+            cs.compile_storyboard(self.story([synced]), source=Path("storyboard.json"))
+
+        plain = _shot(1, "medium", 3.0, "签字。", lip=False)
+        plain["speed"] = 1.25
+        edit, _jobs = cs.compile_storyboard(self.story([plain]), source=Path("storyboard.json"))
+        self.assertEqual(edit["segments"][0]["shots"][0]["speed"], 1.25)
 
 
 if __name__ == "__main__":

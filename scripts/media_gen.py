@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Private-config ComfyUI client for xhs-vn-post & promo-pack (t2i / edit / video).
+"""Private-config media client for xhs-vn-post & promo-pack (t2i / edit / video).
 
 Keeps all server addresses, SSH targets, and remote paths strictly outside the git
 repository (~/.xhs-vn-post/media.local.json) and redacts secrets from all outputs.
@@ -144,6 +144,9 @@ def collect_secrets(cfg: dict[str, Any]) -> list[str]:
     key = openai.get("api_key")
     if isinstance(key, str) and key.strip():
         secrets.append(key.strip())
+    metaso_key = ((cfg.get("video") or {}).get("metaso") or {}).get("api_key")
+    if isinstance(metaso_key, str) and metaso_key.strip():
+        secrets.append(metaso_key.strip())
     return sorted({s for s in secrets if len(s) >= 3}, key=len, reverse=True)
 
 
@@ -166,6 +169,10 @@ def load_private_config(explicit: Path | None = None, repo_root: Path | None = N
         cfg_path.parent / ".env",
     )
     cfg = expand_placeholders(raw, env_map)
+    if env_map.get("METASO_API_KEY") and isinstance(cfg.get("video"), dict):
+        metaso = cfg["video"].setdefault("metaso", {})
+        if not metaso.get("api_key"):
+            metaso["api_key"] = env_map["METASO_API_KEY"]
     transport = cfg.get("transport", "ssh")
     if transport not in {"ssh", "http"}:
         raise MediaGenError("配置 transport 仅支持 ssh 或 http")
@@ -374,6 +381,15 @@ def extract_output_file(
     return None
 
 
+def _audio_upload_target(endpoint: str | None) -> tuple[str, str]:
+    """ComfyUI 默认走 /upload/image；路径里带 audio 时改用音频表单字段。"""
+    path = str(endpoint or "/upload/image").strip() or "/upload/image"
+    if not path.startswith("/"):
+        path = "/" + path
+    field = "audio" if "audio" in path else "image"
+    return path, field
+
+
 def _encode_multipart(field_name: str, file_path: Path) -> tuple[bytes, str]:
     boundary = f"----xhsMediaGen{uuid.uuid4().hex}"
     ctype = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
@@ -438,6 +454,15 @@ class HttpComfyTransport:
         res = json.loads(raw.decode("utf-8"))
         if not res.get("name"):
             raise MediaGenError("上传参考图未返回文件名")
+        return str(res["name"])
+
+    def upload_audio(self, service: str, local_path: Path, *, endpoint: str = "/upload/image") -> str:
+        path, field = _audio_upload_target(endpoint)
+        body, content_type = _encode_multipart(field, local_path)
+        raw = self._req(service, path, data=body, headers={"Content-Type": content_type}, timeout=60)
+        res = json.loads(raw.decode("utf-8"))
+        if not res.get("name"):
+            raise MediaGenError("上传音频未返回文件名")
         return str(res["name"])
 
     def submit_prompt(self, service: str, payload: dict[str, Any]) -> str:
@@ -536,18 +561,25 @@ class SshComfyTransport:
         return {k: json.loads(v) for k, v in raw_map.items()}
 
     def upload_image(self, service: str, local_path: Path) -> str:
+        return self._upload_file(service, local_path, endpoint="/upload/image", missing="远端上传参考图未返回文件名")
+
+    def upload_audio(self, service: str, local_path: Path, *, endpoint: str = "/upload/image") -> str:
+        return self._upload_file(service, local_path, endpoint=endpoint, missing="远端上传音频未返回文件名")
+
+    def _upload_file(self, service: str, local_path: Path, *, endpoint: str, missing: str) -> str:
         port = self.service_ports[service]
-        ext = local_path.suffix or ".png"
+        path, field = _audio_upload_target(endpoint)
+        ext = local_path.suffix or (".wav" if field == "audio" else ".png")
         remote_cmd = (
             f"tmp=$(mktemp /tmp/xhs_ref_XXXXXX{shlex.quote(ext)}) && "
             f"trap 'rm -f \"$tmp\"' EXIT && "
             f"cat > \"$tmp\" && "
-            f"curl -s -f -F \"image=@$tmp\" -F \"overwrite=true\" http://127.0.0.1:{port}/upload/image"
+            f"curl -s -f -F \"{field}=@$tmp\" -F \"overwrite=true\" http://127.0.0.1:{port}{path}"
         )
         out = self._run_ssh(remote_cmd, stdin_bytes=local_path.read_bytes(), timeout=90)
         res = json.loads(out.decode("utf-8"))
         if not res.get("name"):
-            raise MediaGenError("远端上传参考图未返回文件名")
+            raise MediaGenError(missing)
         return str(res["name"])
 
     def submit_prompt(self, service: str, payload: dict[str, Any]) -> str:
@@ -615,20 +647,66 @@ def _poll_until_ready(transport, service: str, prompt_id: str, *, media_kind: st
     raise MediaGenError(f"{media_kind} 生成超时（>{timeout}s），请先检查远端服务状态后再决定是否重试")
 
 
+def _video_workflow_warnings(transport, spec: dict[str, Any]) -> list[str]:
+    """Warn when a configured lip-sync node is absent. Never fail t2i or edit."""
+    rel = str((spec or {}).get("workflow") or "").strip()
+    if not rel:
+        return []
+    try:
+        graph = unwrap_prompt_graph(transport.load_workflow(rel))
+    except Exception:
+        return []
+    prompt_id = str(spec.get("prompt_node") or "5")
+    prompt_node = graph.get(prompt_id)
+    prompt_inputs = prompt_node.get("inputs") if isinstance(prompt_node, dict) else {}
+    if not isinstance(prompt_inputs, dict):
+        prompt_inputs = {}
+    warnings: list[str] = []
+    checks = (
+        ("last_frame_node", "last_frame_field", "last_frame"),
+        ("audio_node", "audio_field", "audio"),
+    )
+    for node_key, field_key, default_field in checks:
+        node_id = str(spec.get(node_key) or "").strip()
+        if not node_id:
+            continue
+        field = str(spec.get(field_key) or default_field)
+        node = graph.get(node_id)
+        node_inputs = node.get("inputs") if isinstance(node, dict) else None
+        node_has_field = isinstance(node_inputs, dict) and field in node_inputs
+        if node_id in graph or field in prompt_inputs or node_has_field:
+            continue
+        warnings.append(f"video.t2v.{node_key}={node_id} 与字段 {field} 都不在视频工作流里")
+    return warnings
+
+
 def run_doctor(cfg: dict[str, Any], cfg_path: Path, secrets: list[str], transport=None) -> dict[str, Any]:
     tr = transport or build_transport(cfg, cfg_path, secrets)
+    if video_provider(cfg) == "metaso":
+        from metaso_h3 import MetasoError
+
+        try:
+            _metaso_client(cfg).request("/api/minimax/v1/models")
+            video = {"ok": True, "provider": "metaso", "resolution": _metaso_settings(cfg).get("resolution", "480p")}
+        except MetasoError as exc:
+            video = {"ok": False, "provider": "metaso", "error": str(exc)}
+    else:
+        video = dict(tr.health("video"))
+        warnings = _video_workflow_warnings(tr, (cfg.get("video") or {}).get("t2v") or {})
+        if warnings:
+            video["warnings"] = warnings
     return {
         "status": "ok",
         "config_location": "external_private" if cfg_path.parent == default_private_config_path().parent else "local_ignored",
         "transport": cfg.get("transport", "ssh"),
         "services": {
             "image": tr.health("image"),
-            "video": tr.health("video"),
+            "video": video,
         },
         "capabilities": {
             "t2i": bool((cfg.get("image") or {}).get("t2i")),
             "edit": bool((cfg.get("image") or {}).get("edit")),
-            "video": bool((cfg.get("video") or {}).get("t2v")),
+            "video": video_provider(cfg) == "metaso" or bool((cfg.get("video") or {}).get("t2v")),
         },
     }
 
@@ -1106,6 +1184,24 @@ def run_edit(
     return res
 
 
+def video_provider(cfg: dict[str, Any]) -> str:
+    provider = (cfg.get("video") or {}).get("provider", "comfyui")
+    if provider not in {"comfyui", "metaso"}:
+        raise MediaGenError("video.provider 仅支持 comfyui 或 metaso")
+    return provider
+
+
+def _metaso_settings(cfg: dict[str, Any]) -> dict:
+    return (cfg.get("video") or {}).get("metaso") or {}
+
+
+def _metaso_client(cfg: dict[str, Any]):
+    from metaso_h3 import MetasoH3
+
+    key = os.environ.get("METASO_API_KEY") or _metaso_settings(cfg).get("api_key") or ""
+    return MetasoH3(str(key).strip())
+
+
 def run_video(
     cfg: dict[str, Any],
     cfg_path: Path,
@@ -1128,10 +1224,50 @@ def run_video(
     style_id: str | None = None,
     shot_id: str | None = None,
     dialogue: str = "",
+    resolution: str | None = None,
+    seconds: float | None = None,
+    lip_sync: bool = True,
+    generate_audio: bool = True,
+    reference_images: list[Path] | None = None,
 ) -> dict[str, Any]:
     dest = _ensure_output_writable(output, overwrite)
     validate_seed(seed)
     sent = apply_style_lock(prompt, style_id, kind="video")
+    if video_provider(cfg) == "metaso":
+        from metaso_h3 import MODEL, build_request
+
+        if any(value is not None for value in (width, height, length)):
+            raise MediaGenError("秘塔视频使用 --resolution、--duration 与配置中的画面比例")
+        settings = _metaso_settings(cfg)
+        context_ir = settings.get("context_ir", True)
+        if not isinstance(context_ir, bool):
+            raise MediaGenError("video.metaso.context_ir 须为布尔值")
+        if audio is not None and dialogue.strip() and dialogue.strip() not in sent:
+            voice_role = "对白" if lip_sync else "画外音"
+            sent = f"音频1的唯一{voice_role}原文是『{dialogue.strip()}』。\n{sent}"
+        request, sent = build_request(
+            sent, first_frame, audio, last_frame, resolution=resolution or settings.get("resolution", "480p"),
+            seconds=seconds if seconds is not None else 5, ratio=settings.get("ratio", "9:16"), context_ir=context_ir,
+            lip_sync=lip_sync, generate_audio=generate_audio, reference_images=reference_images,
+        )
+        res = _metaso_client(cfg).generate(request, dest, timeout=timeout)
+        kind = "t2v"
+        if first_frame or last_frame:
+            kind = "i2v"
+        if audio or reference_images:
+            kind = "r2v"
+        res.update(kind=kind,
+                   output=str(dest), provider="metaso", model=MODEL)
+        inputs = (first_frame, *(reference_images or []), last_frame, audio)
+        refs = [path.resolve() for path in inputs if path is not None]
+        row = _record_generation(dest, cmd="video", prompt_sent=sent, provider="metaso", model=MODEL,
+                                 refs=refs, style_id=style_id, shot_id=shot_id, dialogue=dialogue, seed=None)
+        res["dialogue_sha256"] = row["dialogue_sha256"]
+        return res
+    if reference_images:
+        raise MediaGenError("视频多参考图须使用秘塔 H3（--provider metaso）")
+    if resolution is not None or seconds is not None:
+        raise MediaGenError("--resolution 与 --duration 用于秘塔视频，ComfyUI 请使用帧数和像素尺寸")
     spec = (cfg.get("video") or {}).get("t2v") or {}
     presets = spec.get("presets") or {}
     p_vals = presets.get(preset) or {}
@@ -1159,8 +1295,12 @@ def run_video(
         audio_path = audio.resolve()
         if not audio_path.is_file():
             raise MediaGenError(f"驱动音频不存在：{audio_path.name}")
-        uploader = getattr(tr, "upload_audio", tr.upload_image)
-        audio_name = uploader("video", audio_path)
+        endpoint = str(spec.get("audio_upload_endpoint") or "/upload/image")
+        upload_audio = getattr(tr, "upload_audio", None)
+        if upload_audio is not None:
+            audio_name = upload_audio("video", audio_path, endpoint=endpoint)
+        else:
+            audio_name = tr.upload_image("video", audio_path)
     wf_raw = tr.load_workflow(str(spec.get("workflow", "workflows/h3_t2v.json")))
     payload = patch_video_workflow(
         wf_raw, prompt=sent, width=w, height=h, length=frames, prefix=pfx, spec=spec,
@@ -1253,6 +1393,7 @@ def run_jobs(
     shot_id: str | None = None,
     overwrite: bool = False,
     transport=None,
+    resolution: str | None = None,
 ) -> dict[str, Any]:
     """Run media_jobs.json. style_id and dialogue always come from the job, not from the caller."""
     source = jobs_path.resolve()
@@ -1267,6 +1408,42 @@ def run_jobs(
         if not selected:
             raise MediaGenError(f"media_jobs 里没有镜头 {shot_id}")
     by_id = {row.get("shot_id"): row for row in rows}
+    metaso = video_provider(cfg) == "metaso"
+    from metaso_h3 import IMAGE_TYPES, MAX_IMAGES, _audio_seconds
+
+    video_refs_by_shot = {}
+    for row in selected:
+        if (root / str(row["video"])).is_file() and not overwrite:
+            continue
+        shot = row.get("shot_id")
+        raw_refs = row.get("video_refs", [])
+        if not isinstance(raw_refs, list) or any(not isinstance(item, str) or not item.strip() for item in raw_refs):
+            raise MediaGenError(f"{shot} 的 video_refs 须为相对图片路径数组")
+        if raw_refs:
+            if not metaso:
+                raise MediaGenError(f"{shot} 的 video_refs 须使用秘塔 H3（--provider metaso）")
+            has_first = bool(str(row.get("frame_prompt") or "").strip() or row.get("last_frame_from"))
+            if len(raw_refs) + has_first + bool(row.get("end_frame")) > MAX_IMAGES:
+                raise MediaGenError(f"{shot} 的首帧、尾帧和参考图合计最多 {MAX_IMAGES} 张")
+            refs = []
+            for item in raw_refs:
+                rel = Path(item.strip())
+                ref = (root / rel).resolve()
+                if rel.anchor or ".." in rel.parts or not ref.is_relative_to(root) or ref.suffix.lower() not in IMAGE_TYPES:
+                    raise MediaGenError(f"{shot} 的 video_refs 须为工作目录内的 PNG、JPG 或 WebP 相对路径")
+                if not ref.is_file():
+                    raise MediaGenError(f"{shot} 的视频参考图不存在：{item}")
+                refs.append(ref)
+            video_refs_by_shot[shot] = refs
+        if not metaso:
+            continue
+        audio = str(row.get("audio") or "").strip()
+        if row.get("dialogue") and row.get("clip_audio") is False and not audio:
+            raise MediaGenError(f"{shot} 缺少独立配音，配完并重编译后再生成")
+        if audio:
+            if row.get("end_frame"):
+                raise MediaGenError(f"{shot} 的秘塔音频参考不能混用尾帧输入")
+            _audio_seconds(root / audio)
     results = []
     for row in selected:
         shot = str(row.get("shot_id") or "")
@@ -1322,7 +1499,7 @@ def run_jobs(
         last_frame = None
         if end_rel:
             spec = ((cfg.get("video") or {}).get("t2v") or {})
-            if spec.get("last_frame_node"):
+            if metaso or spec.get("last_frame_node"):
                 last_frame = (root / end_rel).resolve()
                 if not last_frame.is_file():
                     raise MediaGenError(f"{shot} 的 end_frame 不存在：{last_frame.name}")
@@ -1332,7 +1509,7 @@ def run_jobs(
         audio_path = None
         if audio_rel:
             spec = ((cfg.get("video") or {}).get("t2v") or {})
-            if spec.get("audio_node"):
+            if metaso or spec.get("audio_node"):
                 audio_path = (root / audio_rel).resolve()
                 if not audio_path.is_file():
                     raise MediaGenError(f"{shot} 的 audio 不存在：{audio_path.name}")
@@ -1343,11 +1520,23 @@ def run_jobs(
             continue
         spec_vid = ((cfg.get("video") or {}).get("t2v") or {})
         raw_sec = row.get("clip_seconds") if row.get("clip_seconds") not in (None, "") else row.get("seconds")
-        length = seconds_to_frames(float(raw_sec), spec_vid) if raw_sec not in (None, "") else None
+        length = None
+        video_options = {"resolution": resolution}
+        if metaso:
+            video_options.update(lip_sync=row.get("lip_sync", True),
+                                 generate_audio=bool(audio_path or dialogue or row.get("clip_audio")))
+        if shot in video_refs_by_shot:
+            video_options["reference_images"] = video_refs_by_shot[shot]
+        if raw_sec not in (None, ""):
+            if metaso:
+                video_options["seconds"] = float(raw_sec)
+            else:
+                length = seconds_to_frames(float(raw_sec), spec_vid)
         run_video(
             cfg, cfg_path, secrets, prompt=video_prompt, output=video_out, first_frame=first,
             last_frame=last_frame, audio=audio_path, length=length, seed=video_seed,
             style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
+            **video_options,
         )
         results.append({"shot_id": shot, "step": "video", "status": "ran", "output": str(video_out)})
     return {"jobs": results}
@@ -1406,11 +1595,15 @@ def main(argv: list[str] | None = None) -> int:
     p_edit.add_argument("--complexity")
     p_edit.add_argument("--model")
 
-    p_vid = sub.add_parser("video", help="9:16 有声视频生成（8189 端口，支持首帧和尾帧）")
+    p_vid = sub.add_parser("video", help="有声视频生成（ComfyUI 或秘塔 H3）")
     _generation_flags(p_vid, timeout=600)
     p_vid.add_argument("--first-frame", type=Path)
     p_vid.add_argument("--last-frame", type=Path)
-    p_vid.add_argument("--audio", type=Path, help="先生成并验收后的驱动人声 wav（需工作流配置 audio_node）")
+    p_vid.add_argument("--ref", type=Path, action="append", help="秘塔视频参考图，可按提示词编号顺序重复传入")
+    p_vid.add_argument("--audio", type=Path, help="验收后的 WAV。秘塔以图片加音频参考生成")
+    p_vid.add_argument("--provider", choices=["comfyui", "metaso"])
+    p_vid.add_argument("--resolution", help="秘塔 H3 分辨率，例如 480p、768P、1080p、2K")
+    p_vid.add_argument("--duration", type=float, help="秘塔最短目标时长，自动向上取整")
     p_vid.add_argument("--preset", choices=["draft", "final"], default="final")
     p_vid.add_argument("--width", type=int)
     p_vid.add_argument("--height", type=int)
@@ -1432,6 +1625,8 @@ def main(argv: list[str] | None = None) -> int:
     p_jobs.add_argument("--jobs", type=Path, required=True)
     p_jobs.add_argument("--shot", help="只重跑一个镜头，例如 V5")
     p_jobs.add_argument("--overwrite", action="store_true")
+    p_jobs.add_argument("--provider", choices=["comfyui", "metaso"])
+    p_jobs.add_argument("--resolution", help="秘塔 H3 分辨率覆盖")
 
     args = parser.parse_args(argv)
     try:
@@ -1453,6 +1648,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         cfg_path, cfg, secrets = load_private_config(args.config)
+        if getattr(args, "provider", None):
+            cfg.setdefault("video", {})["provider"] = args.provider
         if args.command == "doctor":
             res = run_doctor(cfg, cfg_path, secrets)
             print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -1464,7 +1661,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "run-jobs":
             res = run_jobs(
                 cfg, cfg_path, secrets, jobs_path=args.jobs, shot_id=args.shot,
-                overwrite=args.overwrite,
+                overwrite=args.overwrite, resolution=args.resolution,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
@@ -1491,9 +1688,10 @@ def main(argv: list[str] | None = None) -> int:
             res = run_video(
                 cfg, cfg_path, secrets,
                 prompt=prompt_text, output=args.output, first_frame=args.first_frame,
-                last_frame=args.last_frame, audio=args.audio, preset=args.preset,
+                last_frame=args.last_frame, audio=args.audio, reference_images=args.ref, preset=args.preset,
                 width=args.width, height=args.height, length=args.length,
                 prefix=args.prefix, seed=args.seed, overwrite=args.overwrite, timeout=args.timeout,
+                resolution=args.resolution, seconds=args.duration,
                 **job,
             )
         print(json.dumps(res, ensure_ascii=False, indent=2))

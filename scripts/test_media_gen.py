@@ -518,6 +518,97 @@ class MediaGenTests(unittest.TestCase):
                 mg.run_jobs(self.example, root / "m.json", [], jobs_path=jobs)
             self.assertEqual(seen["length"], 132)
 
+    def test_http_upload_audio_picks_form_field_from_endpoint(self):
+        cfg = json.loads(json.dumps(self.example))
+        cfg["transport"] = "http"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wav = root / "voice_v01.wav"
+            wav.write_bytes(b"RIFF")
+            tr = mg.HttpComfyTransport(cfg, root / "media.local.json", [])
+            captured = {}
+
+            def fake_req(service, path, *, data=None, headers=None, timeout=30):
+                captured["service"] = service
+                captured["path"] = path
+                captured["data"] = data
+                return b'{"name":"voice_v01.wav"}'
+
+            tr._req = fake_req
+            self.assertEqual(tr.upload_audio("video", wav, endpoint="/upload/audio"), "voice_v01.wav")
+            self.assertEqual(captured["path"], "/upload/audio")
+            self.assertIn(b'name="audio"', captured["data"])
+
+            tr.upload_audio("video", wav, endpoint="/upload/image")
+            self.assertEqual(captured["path"], "/upload/image")
+            self.assertIn(b'name="image"', captured["data"])
+            self.assertNotIn(b'name="audio"', captured["data"])
+
+    def test_ssh_upload_audio_keeps_wav_suffix(self):
+        cfg = json.loads(json.dumps(self.example))
+        cfg["ssh"]["target"] = "user@example"
+        cfg["ssh"]["remote_app_dir"] = "/app"
+        tr = mg.SshComfyTransport(cfg, [])
+        seen = {}
+
+        def fake_run(remote_cmd, *, stdin_bytes=None, timeout=60):
+            seen["cmd"] = remote_cmd
+            return b'{"name":"voice_v01.wav"}'
+
+        tr._run_ssh = fake_run
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "voice_v01.wav"
+            wav.write_bytes(b"RIFF")
+            self.assertEqual(tr.upload_audio("video", wav, endpoint="/upload/audio"), "voice_v01.wav")
+        self.assertIn(".wav", seen["cmd"])
+        self.assertIn('audio=@$tmp', seen["cmd"])
+        self.assertIn("/upload/audio", seen["cmd"])
+
+    def test_run_video_uploads_audio_through_configured_endpoint(self):
+        class _AudioTransport(_FakeTransport):
+            def upload_audio(self, service, local_path, *, endpoint="/upload/image"):
+                self.audio_call = (service, endpoint, local_path.name)
+                return "uploaded_voice.wav"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wav = root / "voice_v01.wav"
+            wav.write_bytes(b"RIFF")
+            cfg = json.loads(json.dumps(self.example))
+            cfg["video"]["t2v"]["audio_node"] = "18"
+            cfg["video"]["t2v"]["audio_upload_endpoint"] = "/upload/audio"
+            fake = _AudioTransport(
+                workflows={"workflows/h3_t2v.json": self.video_wf},
+                outputs={"video": b"MP4_OUT"},
+            )
+            out = root / "cg.mp4"
+            mg.run_video(
+                cfg, root / "m.json", [], prompt="she speaks", output=out,
+                audio=wav, preset="draft", transport=fake,
+            )
+            self.assertEqual(fake.audio_call, ("video", "/upload/audio", "voice_v01.wav"))
+            self.assertEqual(fake.submitted[-1][1]["prompt"]["18"]["inputs"]["audio"], "uploaded_voice.wav")
+
+    def test_doctor_warns_when_configured_video_nodes_are_missing(self):
+        cfg = json.loads(json.dumps(self.example))
+        cfg["video"]["t2v"]["audio_node"] = "18"
+        cfg["video"]["t2v"]["last_frame_node"] = "16"
+        missing = _FakeTransport(workflows={"workflows/h3_t2v.json": self.video_wf}, outputs={})
+        doc = mg.run_doctor(cfg, Path("media.local.json"), [], transport=missing)
+        warnings = doc["services"]["video"]["warnings"]
+        self.assertTrue(any("last_frame_node=16" in item for item in warnings))
+        self.assertTrue(any("audio_node=18" in item for item in warnings))
+        self.assertEqual(doc["status"], "ok")
+        self.assertTrue(doc["services"]["image"]["ok"])
+        self.assertNotIn("warnings", doc["services"]["image"])
+
+        present = json.loads(json.dumps(self.video_wf))
+        present["prompt"]["16"] = {"class_type": "LoadImage", "inputs": {"image": "end.png"}}
+        present["prompt"]["5"]["inputs"]["audio"] = ["18", 0]
+        found = _FakeTransport(workflows={"workflows/h3_t2v.json": present}, outputs={})
+        quiet = mg.run_doctor(cfg, Path("media.local.json"), [], transport=found)
+        self.assertNotIn("warnings", quiet["services"]["video"])
+
 
 if __name__ == "__main__":
     unittest.main()
