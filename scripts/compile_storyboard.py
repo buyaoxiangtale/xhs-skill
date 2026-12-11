@@ -54,6 +54,16 @@ _FRAME_PROCESS_RE = re.compile(
     r"正在(?:签字|签名|说话|开口|放下|摘下)|边说边|一边[^。；]{0,16}一边|继续(?:说|签|开口)|然后|随后",
     re.IGNORECASE,
 )
+_ANNOUNCER_SPEAKER_RE = re.compile(
+    r"^(?:旁白|解说|系统|画外音|播音|播音员|narrator|announcer|voiceover)$",
+    re.IGNORECASE,
+)
+_TENSE_EMOTION_RE = re.compile(r"冷笑|苦笑|嘲讽|讥讽|自嘲|委屈|崩溃|决裂|绝望|压抑|讽刺")
+_NEG_EXPR_GUARD_RE = re.compile(
+    r"不露齿|绝不[^。；]{0,8}笑|不大笑|无愉悦|不要笑|严禁[^。；]{0,8}笑|"
+    r"no smile|not smiling|never grin|no grin|lips pressed|cold expression",
+    re.IGNORECASE,
+)
 
 
 def _need_str(row: dict, key: str, where: str) -> str:
@@ -493,6 +503,18 @@ def compile_storyboard(
         spoken = subtitle.strip()
         if not _clip_audio_enabled(shot):
             _reject_speech_prompt(where, video_prompt, spoken)
+        if stage in {"be", "be1", "be2"} and spoken:
+            if not speaker or _ANNOUNCER_SPEAKER_RE.match(speaker):
+                raise StoryboardError(
+                    f"{where} 是坏结局（{stage}），禁止使用旁白/播音员或无归属说教；"
+                    "请改用具体角色第一人称极轻收尾，或设为无台词配合环境音与 music_drop 砸章"
+                )
+        if hint_prompts and _TENSE_EMOTION_RE.search(f"{purpose} {spoken}") and not _NEG_EXPR_GUARD_RE.search(video_prompt):
+            print(
+                f"提示：{shot_id} 含高危压抑/讽刺情绪，建议在 prompt_video 补充负面表情禁令"
+                "（如「绝不露齿大笑、无愉悦笑容」）防演反",
+                file=sys.stderr,
+            )
         if shot.get("lip_sync") is True and subtitle.strip():
             lip_sync += 1
         mouth_visible = shot.get("mouth_visible")
@@ -698,12 +720,46 @@ def compile_storyboard(
     _enforce_scene_outfits(shots)
     if lip_sync > 4:
         raise StoryboardError(f"正脸开口镜最多 4 个，当前 {lip_sync} 个")
+    if len(durations) >= 6 and len({round(item, 3) for item in durations}) == 1:
+        raise StoryboardError("全片镜长完全相同，禁止 8×5 秒机械均分")
+
+    total_sec = sum(durations)
+    total_cuts = sum(len(seg["shots"]) for seg in segments)
+    # Director guardrail 1: consecutive static long shots (> 4.0s with 1 cut)
+    static_run = 0
+    for seg in segments:
+        if seg["stage"] not in _PACE_SKIP_STAGES and seg["seconds"] > 4.0 and len(seg["shots"]) == 1:
+            static_run += 1
+            if static_run >= 3:
+                raise StoryboardError(
+                    "连续 3 镜以上单镜超过 4 秒且未拆 cuts，节奏过于站桩；"
+                    "请按 A-B-R 切镜法拆出多刀 cuts 或穿插 1.2–1.8 秒反应镜"
+                )
+        else:
+            static_run = 0
+
+    # Director guardrail 2: full story (>= 30s) must show a lip-sync face in the first 15s and >= 2 overall
+    if total_sec >= 30.0:
+        cursor = 0.0
+        early_lip = 0
+        for shot_row, job_row in zip(shots, jobs):
+            if cursor < 15.0 and job_row["lip_sync"] and job_row["dialogue"]:
+                early_lip += 1
+            cursor += float(job_row["seconds"])
+        if early_lip < 1:
+            raise StoryboardError(
+                "总时长 ≥ 30 秒的故事片，前 15 秒内至少须安排 1 个正脸开口镜（lip_sync: true），"
+                "禁止前十几秒全程藏脸画外音"
+            )
+        if lip_sync < 2:
+            raise StoryboardError(
+                f"总时长 ≥ 30 秒的故事片，全片正脸开口镜至少 2 个（上限 4 个），当前仅 {lip_sync} 个"
+            )
+
     if hint_prompts:
-        total_sec = sum(durations)
-        total_cuts = sum(len(seg["shots"]) for seg in segments)
-        if total_sec >= 45.0 and total_cuts > 0 and (total_sec / total_cuts) > 3.2:
+        if total_sec >= 45.0 and total_cuts > 0 and (total_sec / total_cuts) > 3.0:
             print(
-                f"提示：当前总时长 {total_sec:.1f}s、共 {total_cuts} 刀（平均 {total_sec / total_cuts:.2f}s/刀 > 3.2s），"
+                f"提示：当前总时长 {total_sec:.1f}s、共 {total_cuts} 刀（平均 {total_sec / total_cuts:.2f}s/刀 > 3.0s），"
                 "建议在画外音或反应段拆出更多 cuts 保持动感",
                 file=sys.stderr,
             )
@@ -719,8 +775,6 @@ def compile_storyboard(
                 f"提示：{'、'.join(missing_fx)} 未配置 effects 或 music_drop，建议绑定音效或配乐骤停增强冲击",
                 file=sys.stderr,
             )
-    if len(durations) >= 6 and len({round(item, 3) for item in durations}) == 1:
-        raise StoryboardError("全片镜长完全相同，禁止 8×5 秒机械均分")
     if missing_refs:
         detail = "、".join(missing_refs)
         if check_refs:
@@ -809,6 +863,32 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
         "- Q1：谁想要什么、眼前卡在什么死局？",
         "- Q2：关键抉择选错后，是哪一个具体道具或动作直接引发了翻车？",
         "- Q3：坏结局停住时，观众有没有一眼看清为什么憋屈、以及换另一条路能怎么翻盘？",
+        "",
+    ]
+    total_sec_bt = 0.0
+    total_cuts_bt = 0
+    lip_total_bt = 0
+    lip_early_bt = 0
+    be_speakers_bt = []
+    for idx_bt, s_bt in enumerate(shots):
+        if not isinstance(s_bt, dict):
+            continue
+        sec_bt = segments[idx_bt]["seconds"] if segments is not None else s_bt.get("seconds")
+        dur_bt = float(sec_bt) if isinstance(sec_bt, (int, float)) and not isinstance(sec_bt, bool) else 0.0
+        if s_bt.get("lip_sync") is True and str(s_bt.get("subtitle") or "").strip():
+            lip_total_bt += 1
+            if total_sec_bt < 15.0:
+                lip_early_bt += 1
+        cuts_bt = s_bt.get("cuts") if isinstance(s_bt.get("cuts"), list) and s_bt.get("cuts") else [s_bt]
+        total_cuts_bt += len(cuts_bt)
+        if str(s_bt.get("stage") or "") in {"be", "be1", "be2"}:
+            be_speakers_bt.append(str(s_bt.get("speaker") or "静音").strip() or "静音")
+        total_sec_bt += dur_bt
+    avg_cut_bt = (total_sec_bt / total_cuts_bt) if total_cuts_bt else 0.0
+    be_desc_bt = "、".join(be_speakers_bt) if be_speakers_bt else "无"
+    lines += [
+        f"视觉节奏摘要：总时长 {total_sec_bt:.1f}s｜共 {total_cuts_bt} 刀（平均 {avg_cut_bt:.2f}s/刀）"
+        f"｜正脸口型 {lip_total_bt} 镜（前 15s：{lip_early_bt} 镜）｜BE 视角：{be_desc_bt}",
         "",
     ]
     cursor = 0.0

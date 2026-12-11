@@ -43,7 +43,7 @@ python scripts/compose_screens.py --preflight "本次包目录"
 1. **页序盲测**：用隔离盲测只看即将上屏的文字，不给原剧本和理解稿。让它复述故事、人物关系和卡壳点。读不懂就重写对应页的钩子或分镜，再测一次。
 2. **Gate 2 多模态视觉自检**：每次导出后必须用 `read_file` 打开 `preview.jpg` 与关键成图（`images/01.png`…）逐张审看：检查文字是否遮挡眼睛/人脸、对比度是否清晰、立绘是否自然融入暗角、版式是否有呼吸感与节奏感、有无伪字。只要发现瑕疵，立即修改 `post.json` 构图/裁切/字号参数重导出并复看，直到视觉完美为止。
 
-**全视频模式（`story_be_cta`）**按[全视频故事互动 SOP](references/story-video-sop.md)执行。先理解原作，编译 `storyboard.json`，做时间轴盲测并请用户审剧本。通过后进入 Gate A、媒体生成、Gate B、Gate C 和用户审成片。秘塔 H3 可逐镜选用[首帧构图或多图直传](references/media-gen.md#秘塔-minimax-h3-图片与配音参考)。第 3 步盲测与第 4 步用户点头后才调用 `media_gen.py` 生成媒体。
+**全视频模式（`story_be_cta`）**按[全视频故事互动 SOP](references/story-video-sop.md)执行。先理解原作，写 `storyboard.json` 前必读[AI 导演分镜编写规范](references/director-storyboarding.md)，编译 `storyboard.json`，做时间轴盲测并请用户审剧本。通过后进入 Gate A、媒体生成、Gate B、Gate C 和用户审成片。秘塔 H3 可逐镜选用[首帧构图或多图直传](references/media-gen.md#秘塔-minimax-h3-图片与配音参考)。第 3 步盲测与第 4 步用户点头后才调用 `media_gen.py` 生成媒体。
 
 ## 从审核到发布
 

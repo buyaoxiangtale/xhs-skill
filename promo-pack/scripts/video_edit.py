@@ -835,9 +835,9 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
         errors.append(f"story_be_cta 时长超限：当前 {total_sec:.1f}s，上限 75s。")
     elif total_sec < 35.0 or total_sec > 65.0:
         warnings.append(f"story_be_cta 当前总时长 {total_sec:.1f}s；建议控制在 45–65s（紧凑版 35–45s）以兼顾完整故事与完播。")
-    if total_sec >= 45.0 and avg_cut_seconds > 3.2:
+    if total_sec >= 45.0 and avg_cut_seconds > 3.0:
         warnings.append(
-            f"平均切镜间隔 {avg_cut_seconds:.2f}s（共 {total_cuts} 刀，> 3.2s），45 秒以上成片建议切密反应镜或道具镜以保持动感。"
+            f"平均切镜间隔 {avg_cut_seconds:.2f}s（共 {total_cuts} 刀，> 3.0s），45 秒以上成片建议切密反应镜或道具镜以保持动感。"
         )
 
     if be_count < 1 or be_start is None:

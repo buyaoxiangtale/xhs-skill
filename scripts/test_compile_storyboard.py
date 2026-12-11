@@ -456,5 +456,62 @@ class CompileStoryboardTests(unittest.TestCase):
         self.assertIn("三问因果自测", timeline)
 
 
+
+    def test_director_guardrails_block_announcer_be_static_run_and_hidden_faces(self):
+        # 1) BE forbids announcer / empty speaker when spoken
+        be_announcer = _shot(1, "wide", 3.5, "一味退让只会出局。")
+        be_announcer["stage"] = "be"
+        be_announcer["speaker"] = "旁白"
+        with self.assertRaisesRegex(cs.StoryboardError, "禁止使用旁白"):
+            cs.compile_storyboard(self.story([be_announcer]), source=Path("storyboard.json"))
+
+        be_empty = _shot(1, "wide", 3.5, "一味退让只会出局。")
+        be_empty["stage"] = "be"
+        be_empty["speaker"] = ""
+        with self.assertRaisesRegex(cs.StoryboardError, "禁止使用旁白"):
+            cs.compile_storyboard(self.story([be_empty]), source=Path("storyboard.json"))
+
+        # 2) 3 consecutive >4s single-cut shots must fail anti-static guardrail
+        static_three = [
+            _shot(1, "medium", 4.5),
+            _shot(2, "detail", 4.6),
+            _shot(3, "wide", 4.8),
+        ]
+        with self.assertRaisesRegex(cs.StoryboardError, "连续 3 镜以上单镜超过 4 秒"):
+            cs.compile_storyboard(self.story(static_three), source=Path("storyboard.json"))
+
+        # Splitting the middle shot into 2 cuts resolves the static run
+        static_three[1]["cuts"] = [
+            {"at": 0.0, "video": "assets/clip_02.mp4", "caption": "none"},
+            {"at": 0.5, "video": "assets/clip_02.mp4", "caption": "none"},
+        ]
+        cs.compile_storyboard(self.story(static_three), source=Path("storyboard.json"))
+
+        # 3) >=30s story without lip_sync in first 15s fails; adding early + late lip_sync passes
+        sizes = ("medium", "detail", "wide", "ots", "medium", "detail", "wide", "ots", "medium", "close")
+        long_hidden = [_shot(i, sizes[i - 1], 3.0 + (i % 3) * 0.3, "这五年的情分今天两清。", lip=False) for i in range(1, 11)]
+        with self.assertRaisesRegex(cs.StoryboardError, "前 15 秒内至少"):
+            cs.compile_storyboard(self.story(long_hidden), source=Path("storyboard.json"))
+
+        long_hidden[1]["lip_sync"] = True
+        with self.assertRaisesRegex(cs.StoryboardError, "全片正脸开口镜至少 2 个"):
+            cs.compile_storyboard(self.story(long_hidden), source=Path("storyboard.json"))
+
+        long_hidden[9]["lip_sync"] = True
+        edit, _jobs = cs.compile_storyboard(self.story(long_hidden), source=Path("storyboard.json"))
+        timeline = cs.render_blind_timeline(self.story(long_hidden), edit["segments"])
+        self.assertIn("视觉节奏摘要：", timeline)
+        self.assertIn("前 15s：1 镜", timeline)
+
+        # 4) Tense emotion without negative expression guard prints stderr hint
+        sarcastic = _shot(1, "close", 3.2, "呵，五周年快乐。", lip=True)
+        sarcastic["purpose"] = "主角冷笑讽刺"
+        sarcastic["prompt_video"] = "她抬头看着桌面。"
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            cs.compile_storyboard(self.story([sarcastic]), source=Path("storyboard.json"), hint_prompts=True)
+        self.assertIn("负面表情禁令", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

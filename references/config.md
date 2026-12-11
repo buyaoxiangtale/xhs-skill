@@ -10,6 +10,8 @@
 
 `end_frame` 填已有的相对图片路径，`prompt_end_frame` 填动作终点的文字描述，两者二选一。`prompt_end_frame` 需要 `prompt_frame` 或 `last_frame_from` 提供本镜起始图。视频批跑会基于首帧局部编辑生成尾帧。旧分镜的图片路径别名仍可读取，编辑旧分镜时可将路径迁到 `end_frame`。秘塔带音频的口型镜禁用 `last_frame_from` 和尾帧字段。见[分镜示例](../examples/storyboard.example.json)与[提示词及验收流程](prompt-craft.md)。
 
+全视频分镜达到 30 秒时，需要 2–4 个有台词的正脸口型镜，其中至少一个在前 15 秒开始。连续三个非选项、非引导卡镜头各超过 4 秒且都只有一刀，编译会报错。`be`、`be1`、`be2` 段可以没有台词；有台词时须由具体角色说出。45 秒及以上分镜的平均切镜间隔建议不超过 3.0 秒。详见[导演分镜规范](director-storyboarding.md)。
+
 生成清单会带上 `lip_sync` 与 `clip_audio`。秘塔批量生成按前者区分对口型和画外音，采用独立配音的对白镜须已有 WAV。仅验收本地视频时可用 `promo_pack.py check --video-only`。
 
 ## 顶层字段
