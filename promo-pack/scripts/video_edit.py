@@ -275,8 +275,8 @@ def read_edit(path, pack):
                 for value, limits in zip(point, ((0, 1), (0, 1), (1, 3))):
                     number(value, *limits, f"{where}.camera")
             transition = shot.get("transition", "none")
-            if transition not in {"none", "flash_white", "rewind", "flash_black", "whip_pan"}:
-                raise ValueError(f"{where}.transition 仅支持 none / flash_white / flash_black / whip_pan / rewind")
+            if transition not in {"none", "flash_white", "rewind", "flash_black", "whip_pan", "crossfade"}:
+                raise ValueError(f"{where}.transition 仅支持 none / flash_white / flash_black / whip_pan / rewind / crossfade")
             speed = number(shot.get("speed", 1), 1, 1.5, f"{where}.speed")
             motion = shot.get("motion", "none")
             if motion not in {"none", "shake"}:
@@ -389,8 +389,11 @@ def clip_audio_placements(shots, counts, fps):
             for cut, begin, end in cut_frames(shot, counts[index])
             if cut.get("video") and cut.get("clip_audio")
         ]
-        if lead and not audible:
-            raise ValueError("audio_lead_in 需要至少一条原声视频")
+        has_voice_wav = bool(shot.get("audio"))
+        if lead and (index == 0 or lead >= durations[index - 1]):
+            raise ValueError("audio_lead_in 必须短于上一段，且不能用于第一段")
+        if lead and not audible and not has_voice_wav:
+            raise ValueError("audio_lead_in 需要原声视频或独立配音 audio")
         if tail and not audible:
             raise ValueError("audio_tail 需要至少一条原声视频")
         for nth, (cut, begin, end) in enumerate(audible):
@@ -407,8 +410,6 @@ def clip_audio_placements(shots, counts, fps):
             })
             if own_lead > 0:
                 prev = durations[index - 1]
-                if own_lead >= prev:
-                    raise ValueError("audio_lead_in 必须短于上一段")
                 placements[index - 1].append({
                     "video": cut["video"], "ss": ss0, "dur": own_lead,
                     "delay": prev - own_lead, "gain": gain,
@@ -491,6 +492,14 @@ def compose_audio(shots, counts, fps, music, tmp):
     music_db = sfx.audio_loudness(music)[1] if music else 0
     clip_db_cache = {}
     placements = clip_audio_placements(shots, counts, fps)
+    wav_leads = []
+    for shot in shots:
+        has_clip_audio = any(cut.get("video") and cut.get("clip_audio") for cut in shot["cuts"])
+        lead = float(shot.get("audio_lead_in") or 0) if shot.get("audio") and not has_clip_audio else 0.0
+        if lead and lead >= sfx.audio_duration(shot["audio"]):
+            raise ValueError("audio_lead_in 必须短于独立配音")
+        wav_leads.append(lead)
+
     for i, (shot, count) in enumerate(zip(shots, counts)):
         duration = count / fps
         voice = shot.get("audio")
@@ -501,14 +510,35 @@ def compose_audio(shots, counts, fps, music, tmp):
         if voice:
             args += ["-i", voice]
             has_snd, mean_db = sfx.audio_loudness(voice)
+            trim_head = wav_leads[i]
+            trim_clause = f"atrim=start={trim_head:.5f},asetpts=PTS-STARTPTS," if trim_head > 0 else ""
             if has_snd:
                 v_gain = _voice_gain(mean_db)
-                filters.append(f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={v_gain:.4f}[v1]")
+                filters.append(f"[1:a]{trim_clause}aresample=48000,aformat=channel_layouts=stereo,volume={v_gain:.4f}[v1]")
                 lanes.append("[v1]")
                 spoken_levels.append(mean_db + 20.0 * math.log10(v_gain))
+            elif trim_clause:
+                filters.append(f"[1:a]{trim_clause}aresample=48000,aformat=channel_layouts=stereo[v1]")
+                lanes.append("[v1]")
+                spoken_levels.append(mean_db)
             else:
                 lanes.append("[1:a]")
                 spoken_levels.append(mean_db)
+        if i + 1 < len(shots) and (lead := wav_leads[i + 1]):
+            next_voice = shots[i + 1]["audio"]
+            in_idx = sum(1 for tok in args if tok == "-i")
+            args += ["-i", next_voice]
+            audible, mean_db = sfx.audio_loudness(next_voice)
+            gain = _voice_gain(mean_db) if audible else 1.0
+            fade = min(.015, lead / 4)
+            delay_samples = round((duration - lead) * 48000)
+            filters.append(
+                f"[{in_idx}:a]atrim=end={lead:.5f},asetpts=PTS-STARTPTS,"
+                f"aresample=48000,aformat=channel_layouts=stereo,volume={gain:.4f},"
+                f"afade=t=in:d={fade:.4f},adelay={delay_samples}S:all=1[jw{in_idx}]"
+            )
+            lanes.append(f"[jw{in_idx}]")
+            spoken_levels.append(mean_db + 20.0 * math.log10(gain))
         for piece in placements[i]:
             cut_dur = piece["dur"]
             fade_c = min(0.025, cut_dur / 4)
@@ -709,6 +739,86 @@ def clip_frames(cut, count, fps, size):
                 decoder.kill()
 
 
+def _overlay_motion_params(cut: dict, frame_idx: int, fps: int) -> tuple[float, float, int]:
+    """Return (alpha_mult, scale, offset_y) for cinema UI entrance animations."""
+    has_stamp = isinstance(cut.get("stamp"), dict) and bool(cut["stamp"].get("title"))
+    choice = cut.get("choice_overlay")
+    is_choice_selected = isinstance(choice, dict) and choice.get("selected") is not None
+    has_card = bool(
+        (isinstance(choice, dict) and choice.get("options"))
+        or (isinstance(cut.get("cta_card"), dict) and cut["cta_card"].get("title"))
+        or (isinstance(cut.get("rewrite_box"), dict) and cut["rewrite_box"].get("prompt"))
+    )
+    if has_stamp:
+        slam_n = max(4, round(0.22 * fps))
+        if frame_idx < slam_n:
+            t = frame_idx / max(1, slam_n - 1)
+            # 1.36x -> 0.96x overshoot -> 1.0x settle
+            if t < 0.72:
+                k = t / 0.72
+                scale = 1.36 - 0.40 * (k * k)
+            else:
+                k = (t - 0.72) / 0.28
+                scale = 0.96 + 0.04 * k
+            return min(1.0, t * 2.2), round(scale, 4), 0
+        return 1.0, 1.0, 0
+    if is_choice_selected:
+        pulse_n = max(3, round(0.16 * fps))
+        if frame_idx < pulse_n:
+            t = frame_idx / max(1, pulse_n - 1)
+            scale = 0.985 + 0.015 * (1.0 - (1.0 - t) ** 2)
+            return 1.0, round(scale, 4), 0
+        return 1.0, 1.0, 0
+    if has_card:
+        enter_n = max(4, round(0.22 * fps))
+        if frame_idx < enter_n:
+            t = frame_idx / max(1, enter_n - 1)
+            ease = 1.0 - (1.0 - t) ** 3
+            return round(ease, 4), 1.0, round(22 * (1.0 - ease))
+        return 1.0, 1.0, 0
+    # Subtle float-in for subtitles/hooks
+    sub_n = max(3, round(0.14 * fps))
+    if frame_idx < sub_n:
+        t = frame_idx / max(1, sub_n - 1)
+        ease = 1.0 - (1.0 - t) ** 2
+        return round(ease, 4), 1.0, round(10 * (1.0 - ease))
+    return 1.0, 1.0, 0
+
+
+def _paste_animated_overlay(rendered: Image.Image, layer: Image.Image, color: Image.Image,
+                            alpha: Image.Image, cut: dict, frame_idx: int, fps: int) -> None:
+    alpha_mult, scale, offset_y = _overlay_motion_params(cut, frame_idx, fps)
+    if alpha_mult >= 0.999 and abs(scale - 1.0) < 1e-3 and offset_y == 0:
+        rendered.paste(color, (0, 0), alpha)
+        return
+    if alpha_mult <= 0.01:
+        return
+    w, h = rendered.size
+    if abs(scale - 1.0) >= 1e-3:
+        bounds = alpha.getbbox()
+        if bounds is None:
+            return
+        left, top, right, bottom = bounds
+        crop_w, crop_h = right - left, bottom - top
+        nw, nh = max(1, round(crop_w * scale)), max(1, round(crop_h * scale))
+        scaled = layer.crop(bounds).resize((nw, nh), Image.Resampling.BILINEAR)
+        x = max(0, min(w - nw, left + (crop_w - nw) // 2))
+        y = top + (crop_h - nh) // 2 + offset_y
+        ov_alpha = scaled.getchannel("A").point(lambda value: round(value * alpha_mult))
+        rendered.paste(scaled.convert("RGB"), (x, y), ov_alpha)
+        return
+    elif offset_y != 0:
+        canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        canvas.paste(layer, (0, offset_y))
+        ov_color = canvas.convert("RGB")
+        ov_alpha = canvas.getchannel("A")
+    else:
+        ov_color, ov_alpha = color, alpha
+    if alpha_mult < 0.999:
+        ov_alpha = ov_alpha.point(lambda p: round(p * alpha_mult))
+    rendered.paste(ov_color, (0, 0), ov_alpha)
+
+
 def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_cinema"):
     from contextlib import nullcontext
     from itertools import repeat
@@ -716,6 +826,8 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
     size = prof["w"], prof["h"]
     black = Image.new("RGB", size)
     white = Image.new("RGB", size, (248, 245, 240))
+    prev_tail = None
+    prev_overlay = None
     for shot, length in zip(shots, counts):
         for cut, begin, end in cut_frames(shot, length):
             count = end - begin
@@ -734,6 +846,11 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
                     pass
                 opening = nullcontext(repeat(base, count))
             layer = text_layer(shot, cut, prof, font, accent, theme_id=theme_id)
+            overlay = tuple(cut.get(key) or shot.get(key) for key in (
+                "headline", "context_hook", "rewind_label", "stamp", "rewrite_box", "choice_overlay", "cta_card",
+            )) + (cut.get("caption"), cut.get("subtitle") or shot.get("caption"), cut.get("speaker") or shot.get("speaker"))
+            is_entrance = overlay != prev_overlay
+            prev_overlay = overlay
             alpha = layer.getchannel("A")
             color = layer.convert("RGB")
             viewport = cut["camera"]
@@ -743,17 +860,33 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
             black_frames = min(round(0.12 * fps), count // 2) if transition == "flash_black" else 0
             whip_frames = min(round(0.16 * fps), count // 2) if transition == "whip_pan" else 0
             rewind_frames = min(round(0.36 * fps), count // 2) if transition == "rewind" else 0
+            xfade_frames = min(round(0.28 * fps), count // 2) if (transition == "crossfade" and prev_tail is not None) else 0
+            has_stamp = isinstance(cut.get("stamp"), dict) and bool(cut["stamp"].get("title"))
+            auto_shake = cut.get("motion") == "shake" or (has_stamp and is_entrance)
+            choice = cut.get("choice_overlay")
+            target = (".stamp-anchor" if has_stamp else
+                      ".choice-ov-item.selected" if choice and choice.get("selected") is not None else None)
+            stable = moving = None
+            if target and is_entrance:
+                from html_overlay import render_video_text_layer
+                stable = render_video_text_layer(shot, cut, prof, accent, theme_id, hide=target)
+                moving = render_video_text_layer(shot, cut, prof, accent, theme_id, isolate=target)
+            if stable is not None and moving is not None:
+                stable_color, stable_alpha = stable.convert("RGB"), stable.getchannel("A")
+                moving_color, moving_alpha = moving.convert("RGB"), moving.getchannel("A")
             with opening as inputs:
                 for f, image in enumerate(inputs):
                     rendered = camera_frame(image, *viewport, f / max(count - 1, 1)).copy()
+                    if f < xfade_frames and prev_tail is not None:
+                        rendered = Image.blend(prev_tail, rendered, (f + 1) / max(xfade_frames, 1))
                     if f < fade_frames:
                         rendered = Image.blend(black, rendered, f / fade_frames)
                     if f < black_frames:
                         rendered = Image.blend(black, rendered, f / max(black_frames, 1))
                     if f < flash_frames:
                         rendered = Image.blend(white, rendered, f / flash_frames)
-                    if cut.get("motion") == "shake" and f < 8:
-                        amp = max(2, int(14 * (1 - f / 8)))
+                    if auto_shake and f < 8:
+                        amp = max(2, int((10 if has_stamp and cut.get("motion") != "shake" else 14) * (1 - f / 8)))
                         rendered = _shifted_crop(
                             rendered, 1.06,
                             amp if f % 2 == 0 else -amp,
@@ -773,7 +906,15 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
                         for y_bar in range(0, size[1], 18):
                             if (y_bar + f * 7) % 36 == 0:
                                 d_rw.line([(0, y_bar), (size[0], y_bar)], fill=(235, 210, 218), width=2)
-                    rendered.paste(color, (0, 0), alpha)
+                    if f == count - 1:
+                        prev_tail = rendered.copy()
+                    if stable is not None and moving is not None:
+                        rendered.paste(stable_color, (0, 0), stable_alpha)
+                        _paste_animated_overlay(rendered, moving, moving_color, moving_alpha, cut, f, fps)
+                    elif is_entrance:
+                        _paste_animated_overlay(rendered, layer, color, alpha, cut, f, fps)
+                    else:
+                        rendered.paste(color, (0, 0), alpha)
                     yield rendered.tobytes()
 
 

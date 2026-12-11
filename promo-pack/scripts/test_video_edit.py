@@ -1,5 +1,6 @@
 import hashlib
 import json
+import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -553,3 +554,83 @@ class VideoEditTests(unittest.TestCase):
         rep2 = validate_double_be_sop(segs, [120, 120, 174, 150, 150], 30, sop_mode="story_be_cta")
         self.assertTrue(rep2["ok"], rep2["errors"])
         self.assertLessEqual(rep2["metrics"]["max_static_image_seconds"], 1.0)
+
+    def test_cinema_ui_motion_crossfade_and_wav_j_cut(self):
+        from video_edit import _overlay_motion_params
+
+        # 1) Stamp slam-bounce starts oversized (>1.2x), overshoots (<1.0x), and settles to 1.0x
+        stamp_cut = {"stamp": {"badge": "BAD END", "title": "满盘皆输"}}
+        a0, s0, y0 = _overlay_motion_params(stamp_cut, 0, 30)
+        self.assertGreater(s0, 1.25)
+        self.assertEqual(y0, 0)
+        self.assertLess(a0, 0.5)
+        _am, sm, _ym = _overlay_motion_params(stamp_cut, 5, 30)
+        self.assertLess(sm, 1.0)
+        a_end, s_end, y_end = _overlay_motion_params(stamp_cut, 20, 30)
+        self.assertEqual((a_end, s_end, y_end), (1.0, 1.0, 0))
+
+        # 2) Selected choice tap-pulse starts slightly compressed and settles to 1.0x
+        choice_sel = {"choice_overlay": {"prompt": "怎么选？", "options": ["A", "B"], "selected": 0}}
+        a_sel, s_sel, _ = _overlay_motion_params(choice_sel, 0, 30)
+        self.assertEqual(a_sel, 1.0)
+        self.assertLess(s_sel, 1.0)
+        self.assertEqual(_overlay_motion_params(choice_sel, 15, 30), (1.0, 1.0, 0))
+
+        # 3) Card float-in starts offset downward with alpha 0 and eases into place
+        cta_cut = {"cta_card": {"brand": "if_line", "title": "改写结局"}}
+        a_c0, s_c0, y_c0 = _overlay_motion_params(cta_cut, 0, 30)
+        self.assertEqual(a_c0, 0.0)
+        self.assertEqual(s_c0, 1.0)
+        self.assertGreater(y_c0, 15)
+        self.assertEqual(_overlay_motion_params(cta_cut, 20, 30), (1.0, 1.0, 0))
+
+        # 4) Subtitle subtle float-in
+        sub_cut = {"subtitle": "今天两清。"}
+        a_sub, _, y_sub = _overlay_motion_params(sub_cut, 0, 30)
+        self.assertEqual(a_sub, 0.0)
+        self.assertGreater(y_sub, 0)
+        self.assertEqual(_overlay_motion_params(sub_cut, 10, 30), (1.0, 1.0, 0))
+
+        # 5) read_edit accepts crossfade transition
+        self.data["segments"][1]["shots"][0]["transition"] = "crossfade"
+        parsed = self.prepare()
+        self.assertEqual(parsed["edit_segments"][1]["cuts"][0]["transition"], "crossfade")
+
+        # 6) Independent WAV J-cut passes clip_audio_placements and composes cleanly
+        try:
+            sfx.find_ffmpeg()
+        except RuntimeError:
+            return
+        voice1 = self.dir / "v1.wav"
+        voice2 = self.dir / "v2.wav"
+        sfx.run_checked([
+            "-f", "lavfi", "-i", "sine=frequency=220:duration=0.45:sample_rate=48000",
+            "-c:a", "pcm_s16le", str(voice1),
+        ], what="合成测试对白1")
+        sfx.run_checked([
+            "-f", "lavfi", "-i", "sine=frequency=330:duration=0.55:sample_rate=48000",
+            "-c:a", "pcm_s16le", str(voice2),
+        ], what="合成测试对白2")
+        j_shots = [
+            {"purpose": "前镜", "audio": str(voice1), "audio_lead_in": 0.0, "audio_tail": 0.0,
+             "music_level": 0.0, "music_drop": False, "effects": [], "cuts": [{"at": 0.0}]},
+            {"purpose": "J-cut入镜", "audio": str(voice2), "audio_lead_in": 0.3, "audio_tail": 0.0,
+             "music_level": 0.0, "music_drop": False, "effects": [], "cuts": [{"at": 0.0}]},
+        ]
+        placed = clip_audio_placements(j_shots, [30, 36], 30)
+        self.assertEqual(placed, [[], []])
+        track = compose_audio(j_shots, [30, 36], 30, None, self.dir)
+        self.assertAlmostEqual(sfx.audio_duration(str(track)), 2.2, delta=0.08)
+        self.assertTrue(sfx.audio_loudness(str(track))[0])
+        with wave.open(str(track), "rb") as audio:
+            def peak(start, stop):
+                rate = audio.getframerate()
+                audio.setpos(round(start * rate))
+                return max(abs(value) for value in memoryview(
+                    audio.readframes(round((stop - start) * rate))
+                ).cast("h"))
+
+            self.assertLess(peak(.50, .65), 20)
+            self.assertGreater(peak(.74, .88), 500)
+            self.assertGreater(peak(1.05, 1.20), 500)
+            self.assertLess(peak(1.32, 1.49), 20)

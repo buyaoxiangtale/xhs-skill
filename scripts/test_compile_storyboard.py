@@ -653,5 +653,42 @@ class CompileStoryboardTests(unittest.TestCase):
         self.assertIn("无对白静默 2.4s", tl)
 
 
+    def test_cinema_presets_crossfade_and_hold_after(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "assets"
+            folder.mkdir()
+            rate = 8000
+            tone = array.array("h", [8000 if index % 8 < 4 else -8000 for index in range(int(rate * 0.8))])
+            silence = array.array("h", [0] * int(rate * 0.1))
+            with wave.open(str(folder / "beat.wav"), "wb") as handle:
+                handle.setnchannels(1)
+                handle.setsampwidth(2)
+                handle.setframerate(rate)
+                handle.writeframes((silence + tone + silence).tobytes())
+
+            s1 = _shot(1, "medium", 3.0, "签字。")
+            s1["audio"] = "assets/beat.wav"
+            s1["hold_after"] = 0.5
+            s1["camera"] = "slow_push"
+            s1["transition"] = "crossfade"
+
+            s2 = _shot(2, "close", 2.5, "好。")
+            s2["camera"] = "impact_zoom"
+
+            edit, _jobs = cs.compile_storyboard(self.story([s1, s2]), source=root / "storyboard.json")
+            seg1, seg2 = edit["segments"][0], edit["segments"][1]
+            # 0.1s lead + 0.8s tone + 0.15s tail = 1.05s, plus 0.5s hold_after = 1.55s
+            self.assertAlmostEqual(seg1["seconds"], 1.55, places=2)
+            self.assertEqual(seg1["shots"][0]["transition"], "crossfade")
+            self.assertEqual(seg1["shots"][0]["camera"], [[0.5, 0.48, 1.0], [0.5, 0.46, 1.08]])
+            self.assertEqual(seg2["shots"][0]["camera"], [[0.5, 0.46, 1.0], [0.5, 0.43, 1.28]])
+
+            bad_hold = _shot(1, "medium", 3.0, "签字。")
+            bad_hold["hold_after"] = 1.5
+            with self.assertRaisesRegex(cs.StoryboardError, "hold_after"):
+                cs.compile_storyboard(self.story([bad_hold]), source=root / "storyboard.json")
+
+
 if __name__ == "__main__":
     unittest.main()

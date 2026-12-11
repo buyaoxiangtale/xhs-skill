@@ -37,10 +37,14 @@ _PACE_SKIP_STAGES = {"choice", "cta"}
 _MIN_SECONDS = 0.4
 _MAX_SECONDS = 6.0
 _BREATH_SEC = 0.15
-_TRANSITIONS = {"none", "flash_white", "rewind", "flash_black", "whip_pan"}
+_TRANSITIONS = {"none", "flash_white", "rewind", "flash_black", "whip_pan", "crossfade"}
 _CAMERA_PRESETS = {
     "static": [[0.5, 0.5, 1], [0.5, 0.5, 1]],
     "punch_in": [[0.5, 0.46, 1], [0.5, 0.42, 1.22]],
+    "slow_push": [[0.5, 0.48, 1.0], [0.5, 0.46, 1.08]],
+    "slow_pull": [[0.5, 0.46, 1.10], [0.5, 0.48, 1.0]],
+    "impact_zoom": [[0.5, 0.46, 1.0], [0.5, 0.43, 1.28]],
+    "drift_right": [[0.46, 0.48, 1.08], [0.54, 0.48, 1.08]],
 }
 _OUTFIT_RE = re.compile(r"(?:^|/)ref_([A-Za-z0-9]+)_outfit_([A-Za-z0-9_]+)\.[A-Za-z0-9]+$")
 _TIME_CUE_RE = re.compile(r"次日|第二天|翌日|几天后|一周后|几个月后|一年后|天亮|清晨|次晨")
@@ -501,7 +505,7 @@ def _apply_motion(shot: dict, cuts: list[dict], where: str) -> None:
         for cut in cuts:
             cut.setdefault("camera", camera)
     elif camera not in (None, ""):
-        raise StoryboardError(f"{where}.camera 须是 static、punch_in 或两个取景点")
+        raise StoryboardError(f"{where}.camera 须是预设名称或两个取景点")
     speed = shot.get("speed")
     if speed not in (None, ""):
         if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 1 <= float(speed) <= 1.5:
@@ -631,13 +635,21 @@ def compile_storyboard(
         speaker = str(shot.get("speaker") or "").strip()
         if cast_ids is not None and speaker and speaker not in cast_ids:
             raise StoryboardError(f"{where} 的说话人 {speaker} 不在 cast 里")
+        hold_after = shot.get("hold_after", 0)
+        if type(hold_after) not in (int, float) or not 0 <= hold_after <= 1:
+            raise StoryboardError(f"{where}.hold_after 必须在 0 到 1.0 秒之间")
         audio_rel = str(shot.get("audio") or "").strip()
         if audio_rel:
             audio_rel = _safe_relative(audio_rel, f"{where}.audio", {".wav"})
             audio_path = (source.parent / audio_rel).resolve()
             if not audio_path.is_file():
                 raise StoryboardError(f"{where} 的 audio 不存在：{audio_rel}")
-            seconds = _speech_seconds(audio_path)
+            speech_seconds = _speech_seconds(audio_path)
+            seconds = round(speech_seconds + hold_after, 3)
+            if shot.get("audio_lead_in") and shot.get("lip_sync") is True and not shot.get("clip_audio"):
+                raise StoryboardError(f"{where} 独立配音的 audio_lead_in 仅用于画外音，口型镜须保持声画同步")
+            if seconds > _MAX_SECONDS:
+                raise StoryboardError(f"{where} 加上 hold_after 后为 {seconds:.2f} 秒，超出 {_MAX_SECONDS:g} 秒上限")
         else:
             seconds = shot.get("seconds")
             if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not _MIN_SECONDS <= float(seconds) <= _MAX_SECONDS:
@@ -705,7 +717,8 @@ def compile_storyboard(
             ):
                 raise StoryboardError(f"{where}.silent_on_screen 必须是非空字符串数组")
             silent_on_screen = [item.strip() for item in raw_silent]
-        _check_line_pace(where, stage, float(seconds), spoken, shot.get("lip_sync") is True)
+        _check_line_pace(where, stage, speech_seconds if audio_rel else float(seconds),
+                         spoken, shot.get("lip_sync") is True)
         video = _safe_relative(_need_str(shot, "video", where), f"{where}.video")
         last_from = str(shot.get("last_frame_from") or "").strip()
         tail_rel = ""

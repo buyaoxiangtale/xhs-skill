@@ -136,6 +136,9 @@ def render_video_text_layer(
     prof: dict[str, Any],
     accent: str,
     theme_id: str = "noir_cinema",
+    *,
+    isolate: str | None = None,
+    hide: str | None = None,
 ) -> Image.Image | None:
     """Render cinema-grade transparent RGBA text overlay for a 9:16 or 16:9 video cut."""
     w, h = prof["w"], prof["h"]
@@ -282,23 +285,24 @@ def render_video_text_layer(
 
     css = f"""
     .top-scrim {{
-      position: absolute; left: 0; right: 0; top: 0; height: {round(h * 0.30)}px;
-      background: linear-gradient(180deg, rgba(6,8,14,0.82) 0%, rgba(6,8,14,0.34) 55%, rgba(6,8,14,0) 100%);
+      position: absolute; left: 0; right: 0; top: 0; height: {round(h * 0.22)}px;
+      background: linear-gradient(180deg, rgba(5,7,12,0.72) 0%, rgba(5,7,12,0.24) 58%, rgba(5,7,12,0) 100%);
     }}
     .bottom-scrim {{
-      position: absolute; left: 0; right: 0; bottom: 0; height: {round(h * 0.44)}px;
-      background: linear-gradient(0deg, rgba(6,8,14,0.92) 0%, rgba(6,8,14,0.68) 48%, rgba(6,8,14,0) 100%);
+      position: absolute; left: 0; right: 0; bottom: 0; height: {round(h * 0.34)}px;
+      background: linear-gradient(0deg, rgba(5,7,12,0.86) 0%, rgba(5,7,12,0.46) 52%, rgba(5,7,12,0) 100%);
     }}
     .top-zone {{
-      position: absolute; top: {round(h * 0.058)}px; left: {left}px; right: {w - right}px;
+      position: absolute; top: {round(h * 0.056)}px; left: {left}px; right: {w - right}px;
       display: flex; flex-direction: column; gap: 12px; align-items: flex-start;
     }}
     .hook-pill {{
-      display: inline-flex; align-items: center; gap: 14px;
-      padding: 12px 22px 12px 16px; border-radius: 10px;
-      background: rgba(12, 15, 22, 0.72);
-      border: 1px solid rgba(255,255,255,0.16);
-      font-size: {round(w * 0.029)}px; line-height: 1.4; color: #f6f3ec;
+      display: inline-flex; align-items: center; gap: 12px;
+      padding: 9px 18px 9px 13px; border-radius: 4px;
+      background: linear-gradient(90deg, rgba(8,10,16,0.58) 0%, rgba(8,10,16,0.28) 100%);
+      border-bottom: 1px solid rgba(255,255,255,0.14);
+      font-size: {round(w * 0.028)}px; line-height: 1.4; letter-spacing: 0.06em; color: #f6f3ec;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.72);
     }}
     .hook-bar {{
       flex: 0 0 4px; align-self: stretch; min-height: 24px;
@@ -366,18 +370,19 @@ def render_video_text_layer(
       display: flex; justify-content: flex-start; pointer-events: none;
     }}
     .stamp-seal {{
-      display: inline-flex; flex-direction: column; gap: 4px;
-      padding: 14px 28px; border: 4px solid #e14b4b; border-radius: 10px;
-      background: rgba(20, 6, 10, 0.86);
-      box-shadow: 0 16px 40px rgba(0,0,0,0.55), inset 0 0 0 2px rgba(255,198,198,0.22);
-      transform: rotate(-6.2deg);
+      display: inline-flex; flex-direction: column; gap: 6px;
+      padding: 16px 32px 18px; border: 1.5px solid rgba(235, 72, 78, 0.92); border-radius: 3px;
+      background: linear-gradient(135deg, rgba(32, 6, 12, 0.74) 0%, rgba(12, 4, 8, 0.62) 100%);
+      box-shadow: 0 18px 46px rgba(0,0,0,0.62), 0 0 38px rgba(220, 48, 56, 0.34), inset 0 0 0 4px rgba(14,4,8,0.65), inset 0 0 0 5px rgba(255,180,180,0.26);
+      transform: rotate(-4.5deg);
     }}
     .stamp-badge {{
-      font-size: {round(w * 0.022)}px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase;
+      font-size: {round(w * 0.021)}px; font-weight: 700; letter-spacing: 0.28em; text-transform: uppercase;
     }}
     .stamp-title {{
       font-family: 'PVSerif', 'PVSans', serif;
-      font-size: {round(w * 0.046)}px; font-weight: 700; line-height: 1.24; color: #fff3f0;
+      font-size: {round(w * 0.048)}px; font-weight: 700; line-height: 1.24; letter-spacing: 0.12em; color: #fff5f2;
+      text-shadow: 0 3px 18px rgba(0,0,0,0.72);
     }}
     .rewrite-card {{
       position: absolute; bottom: {box_bottom + ((max(1, (len(caption) + 12) // 13) * round(w * 0.068) + (68 if has_speaker_tag else 16) + 56) if caption else 24)}px;
@@ -430,15 +435,15 @@ def render_video_text_layer(
     }}
     .choice-ov-item {{
       display: flex; align-items: center; gap: 16px;
-      padding: 18px 22px; border-radius: 14px;
-      background: rgba(14, 18, 28, 0.80);
-      border: 1px solid rgba(255,255,255,0.22);
-      box-shadow: 0 14px 36px rgba(0,0,0,0.48);
+      padding: 17px 22px; border-radius: 8px;
+      background: linear-gradient(135deg, rgba(12, 15, 24, 0.64) 0%, rgba(8, 10, 18, 0.56) 100%);
+      border: 1px solid rgba(255,255,255,0.16);
+      box-shadow: 0 14px 36px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.14);
     }}
     .choice-ov-item.selected {{
-      background: rgba(42, 12, 18, 0.90);
-      border: 2px solid #e14b4b;
-      box-shadow: 0 16px 42px rgba(225, 75, 75, 0.32);
+      background: linear-gradient(135deg, rgba(58, 12, 20, 0.82) 0%, rgba(28, 8, 14, 0.76) 100%);
+      border: 1.5px solid rgba(238, 82, 88, 0.92);
+      box-shadow: 0 16px 44px rgba(225, 65, 75, 0.38), inset 0 1px 0 rgba(255,190,190,0.22);
     }}
     .choice-ov-item.dimmed {{
       opacity: 0.48;
@@ -464,10 +469,10 @@ def render_video_text_layer(
     .cta-card {{
       position: absolute; bottom: {box_bottom + (140 if caption else 24)}px;
       left: {left}px; right: {w - right}px;
-      padding: 26px 28px 28px; border-radius: 18px;
-      background: rgba(12, 16, 26, 0.88);
-      border: 1px solid rgba(255,255,255,0.24);
-      box-shadow: 0 24px 56px rgba(0,0,0,0.62), inset 0 1px 0 rgba(255,255,255,0.12);
+      padding: 26px 28px 28px; border-radius: 10px;
+      background: linear-gradient(160deg, rgba(14, 18, 28, 0.72) 0%, rgba(8, 10, 18, 0.66) 100%);
+      border: 1px solid rgba(212, 184, 140, 0.28);
+      box-shadow: 0 26px 60px rgba(0,0,0,0.58), inset 0 1px 0 rgba(255,255,255,0.16);
       display: flex; flex-direction: column; gap: 16px;
     }}
     .cta-brand {{
@@ -491,12 +496,16 @@ def render_video_text_layer(
       font-size: {round(w * 0.029)}px; line-height: 1.44; color: #ffffff;
     }}
     .cta-btn {{
-      padding: 15px 22px; border-radius: 12px; text-align: center;
-      background: {accent_color}; color: #14161c;
-      font-size: {round(w * 0.031)}px; font-weight: 700; letter-spacing: 0.06em;
-      box-shadow: 0 10px 26px rgba(0,0,0,0.36);
+      padding: 15px 22px; border-radius: 6px; text-align: center;
+      background: linear-gradient(135deg, {accent_color} 0%, #ebd6b0 100%); color: #14161c;
+      font-size: {round(w * 0.031)}px; font-weight: 700; letter-spacing: 0.10em;
+      box-shadow: 0 10px 28px rgba(212,184,140,0.26), inset 0 1px 0 rgba(255,255,255,0.45);
     }}
     """
+    if isolate:
+        css += f"body * {{ visibility: hidden; }} {isolate}, {isolate} * {{ visibility: visible; }}"
+    elif hide:
+        css += f"{hide}, {hide} * {{ visibility: hidden; }}"
     return _BROWSER.render(
         _doc(w, h, css, top_scrim + bottom_scrim + top_html + stamp_html + rewrite_html + choice_html + cta_html + bottom_html),
         w, h,

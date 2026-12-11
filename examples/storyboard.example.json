@@ -41,6 +41,7 @@
       "scene_block": "dining_night",
       "shot_size": "medium",
       "seconds": 3.4,
+      "camera": "slow_push",
       "video": "assets/clip_01.mp4",
       "speaker": "",
       "subtitle": "",

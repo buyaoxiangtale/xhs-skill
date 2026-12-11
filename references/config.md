@@ -4,6 +4,8 @@
 
 全视频分镜使用独立的 `storyboard.json`。重新编译带对白 WAV 的分镜时，`video-edit.json` 的每段会得到相对于剪辑稿的 `audio` 路径、配音原文 `voice_text` 和实测镜长。`promo_pack.py check` 会比较同一段内各刀的字幕与 `voice_text`。旧剪辑稿可重新编译来补齐配音原文。`lip_sync: false` 表示画外音，画面可以按 `speed` 剪辑；`lip_sync: true` 的口型镜须保持原速。
 
+分镜可用 `camera` 预设 `static`、`punch_in`、`slow_push`、`slow_pull`、`impact_zoom` 或 `drift_right`，也可填起止两个取景点。`transition: "crossfade"` 在入镜时用上一刀的末帧叠化，保持总时长。`hold_after` 可给有独立 WAV 的镜头追加 0–1.0 秒反应时间，计入 6 秒镜长上限和生成素材时长。无 WAV 时先沿用手填 `seconds`。`audio_lead_in` 可给带原声的视频或独立画外音设置 J-cut（0–1.5 秒，须短于前一段和独立配音）。下一段音轨的开头在前一段播放，正脸对口型的独立配音保持同步。
+
 使用秘塔 H3 时，单镜 `video_refs` 是按顺序直传的相对图片路径数组。`refs` 供 `prompt_frame` 生图使用。编号按起始图、各张 `video_refs`、终点图排列，编译会写出 `image_roles` 并检查越界图号。中文视频提示词使用 `video_prefix_zh`。道具的 `appearance` 用于英文提示词，可另填 `appearance_zh` 给秘塔中文视频，缺少时继续沿用原道具描述。批跑只为口型镜上传 WAV，短于 2 秒时上传副本补到 2.1 秒。
 
 秘塔剧情对白使用 `close`、`closeup` 或 `medium` 景别且能看见说话人的嘴时，镜头填 `lip_sync: true`。背影、遮挡等看不见嘴的画外音镜头可显式填 `mouth_visible: false`。多人同框时，`speaker` 指定说话人，`silent_on_screen` 填需要保持闭嘴的出镜角色名数组，例如 `["Vanessa"]`。
@@ -22,7 +24,7 @@
 | `work_title` | 必填，作品名。VN 场景默认绘入角标，可逐页关闭 |
 | `renderer` | 可选，`pillow` / `html` / `auto`。指定 `theme`、`card`、`layout` 或 `context_hook` 时自动启用 `html`；旧配置默认 `pillow` |
 | `theme` | 可选，审美主题 ID（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）或覆盖对象 |
-| `sop_mode` | 可选，填 `"be_rewrite"`（兼容 `"double_be_rewrite"`）开启坏结局 + 平台改写 SOP 检查；或填 `"story_be_cta"` 用于全视频故事→选错进坏结局→结尾弹窗模式。此模式的台词以 `storyboard.json` 为唯一来源，再编译成 `video-edit.json`。全视频分镜还可写 `cast`（角色 `id` 与 `voice_id`。`voice_id` 用 `references/qwen_tts_voices.json` 里可选音色的 `profile_id` 或 `voice_id`；可选 `model`、`instruction`、`rate`）、`scene_block`、镜头 `audio` wav、`camera`（`punch_in`）、`speed`、`music_drop`（`true`、秒数或 `on_choice_select` / `on_stamp_enter`），以及音效事件 `on_choice_select` / `on_stamp_enter`。视频默认不采用模型原声（`clip_audio: false`）；只有打开原声时，视频提示词才可以写台词。有 wav 时镜长改为实测时长加 0.15 秒，并把 `audio` 写进剪辑稿；没有 wav 时手填秒数须在 0.4–6.0 秒。倍速会按同样的倍数消耗原素材，超出素材时长则不能出片。同一场次同一角色只能引用一套 `ref_<name>_outfit_<tag>`，换装要换场次并写「次日」「翌日」「天亮」或「次晨」。密钥只用环境变量 `DASHSCOPE_API_KEY`。视频提示词在静音成片里只写可见动作和表情 |
+| `sop_mode` | 可选，填 `"be_rewrite"`（兼容 `"double_be_rewrite"`）开启坏结局 + 平台改写 SOP 检查；或填 `"story_be_cta"` 用于全视频故事→选错进坏结局→结尾弹窗模式。此模式的台词以 `storyboard.json` 为唯一来源，再编译成 `video-edit.json`。全视频分镜还可写 `cast`（角色 `id` 与 `voice_id`。`voice_id` 用 `references/qwen_tts_voices.json` 里可选音色的 `profile_id` 或 `voice_id`；可选 `model`、`instruction`、`rate`）、`scene_block`、镜头 `audio` wav、`camera` 预设、`speed`、`music_drop`（`true`、秒数或 `on_choice_select` / `on_stamp_enter`），以及音效事件 `on_choice_select` / `on_stamp_enter`。视频默认不采用模型原声（`clip_audio: false`）；只有打开原声时，视频提示词才可以写台词。有 wav 时镜长改为实测时长加 0.15 秒，并把 `audio` 写进剪辑稿；没有 wav 时手填秒数须在 0.4–6.0 秒。倍速会按同样的倍数消耗原素材，超出素材时长则不能出片。同一场次同一角色只能引用一套 `ref_<name>_outfit_<tag>`，换装要换场次并写「次日」「翌日」「天亮」或「次晨」。密钥只用环境变量 `DASHSCOPE_API_KEY`。视频提示词在静音成片里只写可见动作和表情 |
 | `comment_seed` | 可选，冷启动置顶评论区话术，将一并输出至 `发布审核单.md` |
 | `editorial_brief` | 作品介绍模式填工作目录中已写好的理解稿路径。纯素材整理兼容旧配置。 |
 | `chapter_tag` | 可选，情景/章节说明；过宽时报错，不裁掉文字 |

@@ -1,19 +1,37 @@
 {
   "kr_manhwa_luxury": {
     "label": "韩漫高定",
-    "positive_lock": "high-budget Korean manhwa key visual, clean uniform ink line weight, soft cel gradient, fashion illustration, same line density and color script in every shot, vertical 9:16",
-    "negative_lock": "photorealistic, DSLR, camera bokeh, porcelain skin, 3D render, Unreal Engine, oil painting, chibi, mixed media, watermark, text",
-    "video_prefix": "single continuous 2D manhwa shot, consistent line weight, no style morph, ",
-    "video_prefix_zh": "竖屏韩漫二维连续单镜，保持墨线粗细、柔和彩阶与高定服装质感，画风不变，画面无字。\n",
-    "forbidden_in_prompt": ["photorealistic", "dslr", "bokeh", "porcelain skin", "unreal engine", "octane", "3d render", "oil painting", "chibi"]
+    "positive_lock": "high-budget theatrical Korean manhwa key visual, clean uniform ink line weight, luminous cel shading with dramatic rim lighting, layered foreground depth and atmospheric color contrast, cinematic framing, fashion illustration, same line density and color script in every shot, vertical 9:16",
+    "negative_lock": "photorealistic, DSLR, porcelain skin, 3D render, Unreal Engine, oil painting, chibi, flat lighting, mixed media, watermark, text",
+    "video_prefix": "single continuous theatrical 2D manhwa shot, dramatic rim lighting, layered depth, consistent line weight, no style morph, ",
+    "video_prefix_zh": "竖屏电影级韩漫二维连续单镜，保持墨线粗细、戏剧侧逆光、分层景深与高定服装质感，画风不变，画面无字。\n",
+    "forbidden_in_prompt": [
+      "photorealistic",
+      "dslr",
+      "porcelain skin",
+      "unreal engine",
+      "octane",
+      "3d render",
+      "oil painting",
+      "chibi"
+    ]
   },
   "jp_anime_cel": {
     "label": "日式赛璐璐",
-    "positive_lock": "high-budget Japanese anime movie cel, flat cel shading, consistent line weight, painted background, vertical 9:16",
-    "negative_lock": "photorealistic, DSLR, bokeh, porcelain skin, 3D render, manhwa gloss, oil painting, chibi, text",
-    "video_prefix": "single continuous 2D anime cel shot, consistent line weight, no style morph, ",
-    "video_prefix_zh": "竖屏日式赛璐璐连续单镜，保持平涂阴影、线条粗细与手绘背景，画风不变，画面无字。\n",
-    "forbidden_in_prompt": ["photorealistic", "dslr", "bokeh", "porcelain skin", "unreal engine", "3d render", "oil painting", "manhwa", "chibi"]
+    "positive_lock": "high-budget theatrical Japanese anime movie cel, dramatic lighting and atmospheric depth, layered foreground elements, flat cel shading, consistent line weight, painted background, vertical 9:16",
+    "negative_lock": "photorealistic, DSLR, porcelain skin, 3D render, manhwa gloss, oil painting, chibi, flat lighting, text",
+    "video_prefix": "single continuous theatrical 2D anime cel shot, dramatic lighting, layered depth, consistent line weight, no style morph, ",
+    "video_prefix_zh": "竖屏剧场版日式赛璐璐连续单镜，保持平涂阴影、戏剧光影层次、分层景深与手绘背景，画风不变，画面无字。\n",
+    "forbidden_in_prompt": [
+      "photorealistic",
+      "dslr",
+      "porcelain skin",
+      "unreal engine",
+      "3d render",
+      "oil painting",
+      "manhwa",
+      "chibi"
+    ]
   },
   "cn_guofeng_ink": {
     "label": "国风水墨",
@@ -21,7 +39,16 @@
     "negative_lock": "photorealistic, DSLR, bokeh, anime cel, manhwa, 3D render, oil painting, neon, text",
     "video_prefix": "single continuous ink-wash animation shot, consistent brush line, no style morph, ",
     "video_prefix_zh": "竖屏国风水墨动画连续单镜，保持笔触、矿物色和纸面肌理，画风不变，画面无字。\n",
-    "forbidden_in_prompt": ["photorealistic", "dslr", "bokeh", "porcelain skin", "cel shading", "manhwa", "3d render", "neon"]
+    "forbidden_in_prompt": [
+      "photorealistic",
+      "dslr",
+      "bokeh",
+      "porcelain skin",
+      "cel shading",
+      "manhwa",
+      "3d render",
+      "neon"
+    ]
   },
   "cinematic_live": {
     "label": "电影实拍",
@@ -29,15 +56,29 @@
     "negative_lock": "anime, manhwa, cel shading, chibi, ink wash, 3D toon, text",
     "video_prefix": "single continuous live-action shot, consistent lens and grade, no style morph, ",
     "video_prefix_zh": "竖屏电影实拍连续单镜，保持自然肤质、镜头语言与调色，画风不变，画面无字。\n",
-    "forbidden_in_prompt": ["anime", "manhwa", "cel shading", "chibi", "ink wash", "toon shader"]
+    "forbidden_in_prompt": [
+      "anime",
+      "manhwa",
+      "cel shading",
+      "chibi",
+      "ink wash",
+      "toon shader"
+    ]
   },
   "noir_suspense_2d": {
     "label": "悬疑二维",
-    "positive_lock": "2D noir suspense illustration, hard ink shadow, limited palette, consistent line weight, vertical 9:16",
-    "negative_lock": "photorealistic, DSLR, bokeh, porcelain skin, cute anime, 3D render, oil painting, text",
-    "video_prefix": "single continuous 2D noir shot, consistent ink line, no style morph, ",
-    "video_prefix_zh": "竖屏二维悬疑连续单镜，保持硬边阴影、墨线和有限色板，画风不变，画面无字。\n",
-    "forbidden_in_prompt": ["photorealistic", "dslr", "bokeh", "porcelain skin", "3d render", "oil painting", "chibi"]
+    "positive_lock": "theatrical 2D noir suspense key visual, chiaroscuro hard ink shadow, dramatic rim light, layered foreground depth, limited high-contrast palette, consistent line weight, vertical 9:16",
+    "negative_lock": "photorealistic, DSLR, porcelain skin, cute anime, 3D render, oil painting, flat lighting, text",
+    "video_prefix": "single continuous 2D noir shot, layered depth and dramatic rim light, consistent ink line, no style morph, ",
+    "video_prefix_zh": "竖屏二维悬疑连续单镜，保持硬边阴影、墨线和有限色板，使用层次分明的前景和侧逆光，画风不变，画面无字。\n",
+    "forbidden_in_prompt": [
+      "photorealistic",
+      "dslr",
+      "porcelain skin",
+      "3d render",
+      "oil painting",
+      "chibi"
+    ]
   },
   "cyber_neon_anime": {
     "label": "赛博动漫",
@@ -45,7 +86,14 @@
     "negative_lock": "photorealistic, DSLR, porcelain skin, oil painting, ink wash, 3D render, text",
     "video_prefix": "single continuous 2D cyber anime shot, consistent line weight, no style morph, ",
     "video_prefix_zh": "竖屏二维赛博动漫连续单镜，保持霓虹轮廓光、线条与赛璐璐上色，画风不变，画面无字。\n",
-    "forbidden_in_prompt": ["photorealistic", "dslr", "porcelain skin", "oil painting", "ink wash", "3d render"]
+    "forbidden_in_prompt": [
+      "photorealistic",
+      "dslr",
+      "porcelain skin",
+      "oil painting",
+      "ink wash",
+      "3d render"
+    ]
   },
   "gothic_oil_fantasy": {
     "label": "哥特油画",
@@ -53,7 +101,15 @@
     "negative_lock": "photorealistic, DSLR, bokeh, anime cel, manhwa, chibi, 3D render, text",
     "video_prefix": "single continuous gothic oil-illustration shot, consistent brush, no style morph, ",
     "video_prefix_zh": "竖屏哥特油画连续单镜，保持幻想题材的笔触纹理、色板和光影，画风不变，画面无字。\n",
-    "forbidden_in_prompt": ["photorealistic", "dslr", "bokeh", "cel shading", "manhwa", "chibi", "3d render"]
+    "forbidden_in_prompt": [
+      "photorealistic",
+      "dslr",
+      "bokeh",
+      "cel shading",
+      "manhwa",
+      "chibi",
+      "3d render"
+    ]
   },
   "cn_donghua_3d": {
     "label": "国漫三维",
@@ -61,7 +117,14 @@
     "negative_lock": "photorealistic, DSLR, bokeh, porcelain skin, flat cel, oil painting, text",
     "video_prefix": "single continuous stylized 3D donghua shot, same face shader, no style morph, ",
     "video_prefix_zh": "竖屏国漫三维连续单镜，保持同一面部模型、材质与风格化光照，画风不变，画面无字。\n",
-    "forbidden_in_prompt": ["photorealistic", "dslr", "bokeh", "porcelain skin", "oil painting", "manhwa"]
+    "forbidden_in_prompt": [
+      "photorealistic",
+      "dslr",
+      "bokeh",
+      "porcelain skin",
+      "oil painting",
+      "manhwa"
+    ]
   },
   "custom": {
     "label": "自定义",
