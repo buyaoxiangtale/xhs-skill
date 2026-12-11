@@ -487,3 +487,69 @@ class VideoEditTests(unittest.TestCase):
         self.assertFalse(c1["clip_audio"])
         self.assertEqual(Path(c1["image"]).resolve(), frame1.resolve())
         self.assertTrue(Path(c2["image"]).is_file())
+
+    def test_story_be_cta_expressiveness_metrics_and_static_png_error(self):
+        # 1) Static PNG cut > 1.2s triggers hard error, plus fake cut / dead air / multi-hook / reuse warnings
+        segs = [
+            {
+                "stage": "hook",
+                "audio": "v1.wav",
+                "shots": [
+                    {"at": 0.0, "video": "clip_01.mp4", "start": 0.0, "subtitle": "五周年快乐。", "context_hook": "协议"},
+                    {
+                        "at": 0.5, "video": "clip_01.mp4", "start": 2.0, "subtitle": "五周年快乐。",
+                        "camera": [[0.5, 0.5, 1.15], [0.5, 0.5, 1.15]], "context_hook": "换字",
+                    },
+                ],
+            },
+            {
+                "stage": "story",
+                "audio": "v2.wav",
+                "shots": [
+                    {"at": 0.0, "video": "clip_02.mp4", "start": 0.0, "subtitle": "腾出位置。"},
+                    {"at": 0.625, "image": "reaction_03.png", "subtitle": "腾出位置。"},
+                ],
+            },
+            {
+                "stage": "choice",
+                "shots": [
+                    {
+                        "at": 0.0, "video": "clip_05.mp4", "start": 0.0,
+                        "choice_overlay": {"prompt": "选", "options": ["A", "B"], "selected": None},
+                    },
+                    {
+                        "at": 0.72, "video": "clip_05.mp4", "start": 4.2,
+                        "choice_overlay": {"prompt": "选", "options": ["A", "B"], "selected": 0},
+                    },
+                ],
+            },
+            {
+                "stage": "be",
+                "shots": [
+                    {"at": 0.0, "video": "clip_05.mp4", "start": 0.0},
+                    {"at": 0.6, "video": "clip_05.mp4", "start": 3.0, "stamp": {"badge": "BAD END", "title": "输了"}},
+                ],
+            },
+            {
+                "stage": "cta",
+                "shots": [{"at": 0.0, "video": "clip_09.mp4", "start": 0.0, "cta_card": {"title": "改写"}}],
+            },
+        ]
+        # Durations: 4.0s (120), 4.0s (120 -> png 1.5s), 5.8s (174), 5.0s (150), 5.0s (150) => total 23.8s
+        rep = validate_double_be_sop(segs, [120, 120, 174, 150, 150], 30, sop_mode="story_be_cta")
+        self.assertFalse(rep["ok"])
+        self.assertTrue(any("PPT 冻帧" in e for e in rep["errors"]), rep["errors"])
+        self.assertEqual(rep["metrics"]["fake_cuts"], 1)
+        self.assertEqual(rep["metrics"]["multi_hook_segments"], 1)
+        self.assertGreater(rep["metrics"]["duplicate_video_reuses"], 0)
+        self.assertGreater(rep["metrics"]["silent_ratio"], 0.25)
+        self.assertTrue(any("伪切" in w for w in rep["warnings"]), rep["warnings"])
+        self.assertTrue(any("context_hook" in w for w in rep["warnings"]), rep["warnings"])
+        self.assertTrue(any("跨段重叠复用" in w for w in rep["warnings"]), rep["warnings"])
+        self.assertTrue(any("无对白静默" in w for w in rep["warnings"]), rep["warnings"])
+
+        # Shortening the PNG cut to 0.9s (at=0.775 -> 0.225 * 4.0s) removes the hard error
+        segs[1]["shots"][1]["at"] = 0.775
+        rep2 = validate_double_be_sop(segs, [120, 120, 174, 150, 150], 30, sop_mode="story_be_cta")
+        self.assertTrue(rep2["ok"], rep2["errors"])
+        self.assertLessEqual(rep2["metrics"]["max_static_image_seconds"], 1.0)

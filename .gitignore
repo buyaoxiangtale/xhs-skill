@@ -8,6 +8,10 @@ venv/
 /work/
 /out/
 /post.json
+/promo-pack/examples/demo/shots.json
+/promo-pack/examples/demo/星屑之约_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/
+/promo-pack/examples/demo/.promo-cache/
+/promo-pack/examples/demo/文案草稿/
 .env
 .env.*
 !.env.example

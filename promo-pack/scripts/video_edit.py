@@ -777,6 +777,43 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
                     yield rendered.tobytes()
 
 
+def _cut_cam_pts(cut):
+    cam = cut.get("camera")
+    if isinstance(cam, list) and len(cam) == 2:
+        try:
+            return (
+                (float(cam[0][0]), float(cam[0][1]), float(cam[0][2])),
+                (float(cam[1][0]), float(cam[1][1]), float(cam[1][2])),
+            )
+        except (TypeError, ValueError, IndexError):
+            pass
+    return (0.5, 0.5, 1.0), (0.5, 0.5, 1.0)
+
+
+def _is_ui_state_change(prev_cut, cur_cut) -> bool:
+    for key in ("choice_overlay", "stamp", "cta_card", "rewrite_box", "headline"):
+        if prev_cut.get(key) != cur_cut.get(key):
+            return True
+    return False
+
+
+def _is_visual_cut(prev_cut, cur_cut) -> bool:
+    if (prev_cut.get("video") or "", prev_cut.get("image") or "") != (
+        cur_cut.get("video") or "",
+        cur_cut.get("image") or "",
+    ):
+        return True
+    if str(cur_cut.get("transition") or "none") in {"whip_pan", "flash_white", "flash_black", "rewind"}:
+        return True
+    _, prev_end = _cut_cam_pts(prev_cut)
+    cur_start, cur_end = _cut_cam_pts(cur_cut)
+    return (
+        abs(cur_start[2] - prev_end[2]) >= 0.28
+        or abs(cur_end[2] - prev_end[2]) >= 0.28
+        or math.hypot(cur_start[0] - prev_end[0], cur_start[1] - prev_end[1]) >= 0.14
+    )
+
+
 def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
     """Validate full-video 5-act story -> wrong choice -> BE -> ending CTA popup flow."""
     errors: list[str] = []
@@ -792,29 +829,90 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
     be_segments = 0
     total_cuts = 0
     video_cuts = 0
+    visual_cuts = 0
+    fake_cuts = 0
+    silent_seconds = 0.0
+    static_image_cuts = 0
+    max_static_image_seconds = 0.0
+    multi_hook_segments = 0
+    video_spans: dict[str, list[tuple[int, float, float, float]]] = {}
 
-    for seg, count in zip(edit_segments, counts):
+    for seg_idx, (seg, count) in enumerate(zip(edit_segments, counts)):
         seg_dur = count / fps
         stage = seg.get("stage")
         if stage in {"be", "be1", "be2"}:
             be_segments += 1
             if be_start is None:
                 be_start = offset_sec
-        for cut, begin, _ in cut_frames(seg, count):
+
+        seg_for_cuts = seg if "cuts" in seg else {**seg, "cuts": seg.get("shots") or []}
+        seg_cuts = list(cut_frames(seg_for_cuts, count))
+        has_spoken = bool(seg.get("audio") or str(seg.get("voice_text") or "").strip()) or any(
+            str(cut.get("subtitle") or "").strip() and cut.get("caption") != "none"
+            for cut, _, _ in seg_cuts
+        )
+        if not has_spoken:
+            silent_seconds += seg_dur
+
+        hooks_in_seg = {
+            str(cut.get("context_hook") or "").strip()
+            for cut, _, _ in seg_cuts
+            if str(cut.get("context_hook") or "").strip()
+        }
+        if len(hooks_in_seg) >= 2:
+            multi_hook_segments += 1
+            warnings.append(
+                f"第 {seg_idx + 1} 段（{offset_sec:.1f}–{offset_sec + seg_dur:.1f}s）在中途更换了顶部 context_hook，手机端眼球易上下跳；建议每段只留 1 条核心导读。"
+            )
+
+        seg_choice_sel_local = None
+        seg_stamp_local = None
+        prev_cut = None
+
+        for cut, begin, end in seg_cuts:
             total_cuts += 1
+            cut_dur = (end - begin) / fps
+            if prev_cut is None:
+                visual_cuts += 1
+            elif _is_visual_cut(prev_cut, cut):
+                visual_cuts += 1
+            elif not _is_ui_state_change(prev_cut, cut):
+                fake_cuts += 1
+            prev_cut = cut
+
             if cut.get("video"):
                 video_cuts += 1
+                c_start = float(cut.get("start") or 0.0)
+                c_end = c_start + cut_dur * float(cut.get("speed") or 1.0)
+                p0, p1 = _cut_cam_pts(cut)
+                video_spans.setdefault(str(cut["video"]), []).append(
+                    (seg_idx, c_start, c_end, max(p0[2], p1[2]))
+                )
+            elif cut.get("image"):
+                static_image_cuts += 1
+                max_static_image_seconds = max(max_static_image_seconds, cut_dur)
+                if cut_dur > 1.2:
+                    errors.append(
+                        f"全视频模式下静态图 {Path(str(cut['image'])).name} 停留 {cut_dur:.1f}s（上限 1.2s），"
+                        "会出现明显 PPT 冻帧感；请改用动态视频片段或压到 ≤ 1.0s 并加明显推镜。"
+                    )
+
             cut_t = offset_sec + begin / fps
             if cut.get("stamp"):
                 be_stamps += 1
                 if be_start is None:
                     be_start = cut_t
+                if seg_stamp_local is None and begin > 0:
+                    seg_stamp_local = begin / fps
             choice = cut.get("choice_overlay")
             if choice:
                 if choice_start is None:
                     choice_start = cut_t
-                if choice_selected is None and choice.get("selected") is not None:
-                    choice_selected = cut_t
+                if choice.get("selected") is not None:
+                    if choice_selected is None:
+                        choice_selected = cut_t
+                    if seg_choice_sel_local is None:
+                        seg_choice_sel_local = begin / fps
             if (cut.get("cta_card") or cut.get("rewrite_box")) and cta_start is None:
                 cta_start = cut_t
             if cut_t < 3.0:
@@ -826,11 +924,59 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
             hl = cut.get("headline") or ""
             if "\n" not in hl and len(hl) > 16 and not hl.isascii():
                 warnings.append(f"标题「{hl}」单行偏长（>16字），建议拆行控制在 14 字内。")
+
+        if not has_spoken:
+            if stage == "choice":
+                if seg_dur > 3.8:
+                    warnings.append(
+                        f"抉择段（{offset_sec:.1f}–{offset_sec + seg_dur:.1f}s）无对白停留 {seg_dur:.1f}s（建议 3.0–3.8s）。"
+                    )
+                if seg_choice_sel_local is not None:
+                    if seg_choice_sel_local > 3.0:
+                        warnings.append(
+                            f"抉择选项阅读窗 {seg_choice_sel_local:.1f}s 偏长（建议 2.0–2.8s），手机端易感卡顿。"
+                        )
+                    if seg_dur - seg_choice_sel_local > 1.2:
+                        warnings.append(
+                            f"选中选项后空等 {seg_dur - seg_choice_sel_local:.1f}s 偏长（建议 0.7–1.0s 直接切下一动作）。"
+                        )
+            elif stage in {"be", "be1", "be2"}:
+                if seg_dur > 3.5 or (seg_stamp_local is not None and seg_stamp_local > 2.0):
+                    warnings.append(
+                        f"无台词坏结局段（{offset_sec:.1f}–{offset_sec + seg_dur:.1f}s）滞留 {seg_dur:.1f}s（建议 2.5–3.5s 且 1.8s 内砸章）。"
+                    )
+            elif stage == "cta" and seg_dur > 4.0:
+                warnings.append(
+                    f"无台词结尾引导段（{offset_sec:.1f}–{offset_sec + seg_dur:.1f}s）停留 {seg_dur:.1f}s 过长（建议 3.0–3.8s）。"
+                )
         offset_sec += seg_dur
+
+    duplicate_video_reuses = 0
+    reused_names: list[str] = []
+    for vid, spans in video_spans.items():
+        found = False
+        for i_a in range(len(spans)):
+            seg_a, sa, ea, za = spans[i_a]
+            for i_b in range(i_a + 1, len(spans)):
+                seg_b, sb, eb, zb = spans[i_b]
+                if seg_a == seg_b:
+                    continue
+                if sa < eb - 0.05 and sb < ea - 0.05 and max(za, zb) < 1.35:
+                    duplicate_video_reuses += 1
+                    found = True
+        if found:
+            reused_names.append(Path(vid).name)
+    if duplicate_video_reuses > 0:
+        warnings.append(
+            f"检测到跨段重叠复用同素材（{', '.join(reused_names)}，共 {duplicate_video_reuses} 处）且未裁紧至 ≥1.35x 特写，易显单调。"
+        )
 
     be_count = max(be_segments, be_stamps)
     video_ratio = round(video_cuts / total_cuts, 2) if total_cuts else 0.0
     avg_cut_seconds = round(total_sec / total_cuts, 2) if total_cuts else 0.0
+    avg_visual_cut_seconds = round(total_sec / visual_cuts, 2) if visual_cuts else 0.0
+    silent_ratio = round(silent_seconds / total_sec, 3) if total_sec > 0 else 0.0
+
     if total_sec > 75.0:
         errors.append(f"story_be_cta 时长超限：当前 {total_sec:.1f}s，上限 75s。")
     elif total_sec < 35.0 or total_sec > 65.0:
@@ -838,6 +984,18 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
     if total_sec >= 45.0 and avg_cut_seconds > 3.0:
         warnings.append(
             f"平均切镜间隔 {avg_cut_seconds:.2f}s（共 {total_cuts} 刀，> 3.0s），45 秒以上成片建议切密反应镜或道具镜以保持动感。"
+        )
+    if fake_cuts > 0:
+        warnings.append(
+            f"存在 {fake_cuts} 处伪切（同素材微缩放 <1.28x 且无强跳切）；真实画面切镜 {visual_cuts} 刀（平均 {avg_visual_cut_seconds:.2f}s/刀）。"
+        )
+    if total_sec >= 30.0 and visual_cuts > 0 and avg_visual_cut_seconds > 3.0:
+        warnings.append(
+            f"真实画面切镜间隔偏慢（{avg_visual_cut_seconds:.2f}s/刀 > 3.0s，真实 {visual_cuts} 刀），请用独立反打或强景别变化替换伪切。"
+        )
+    if total_sec >= 20.0 and silent_ratio > 0.25:
+        warnings.append(
+            f"无对白静默占 {round(silent_ratio * 100)}%（{silent_seconds:.1f}s / {total_sec:.1f}s > 25%），手机端观感易显拖沓。"
         )
 
     if be_count < 1 or be_start is None:
@@ -873,6 +1031,15 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
             "video_cut_ratio": video_ratio,
             "total_cuts": total_cuts,
             "avg_cut_seconds": avg_cut_seconds,
+            "visual_cuts": visual_cuts,
+            "avg_visual_cut_seconds": avg_visual_cut_seconds,
+            "fake_cuts": fake_cuts,
+            "silent_seconds": round(silent_seconds, 2),
+            "silent_ratio": silent_ratio,
+            "static_image_cuts": static_image_cuts,
+            "max_static_image_seconds": round(max_static_image_seconds, 2),
+            "duplicate_video_reuses": duplicate_video_reuses,
+            "multi_hook_segments": multi_hook_segments,
         },
     }
 

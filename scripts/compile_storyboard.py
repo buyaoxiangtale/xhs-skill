@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import array
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -59,11 +60,19 @@ _ANNOUNCER_SPEAKER_RE = re.compile(
     re.IGNORECASE,
 )
 _TENSE_EMOTION_RE = re.compile(r"冷笑|苦笑|嘲讽|讥讽|自嘲|委屈|崩溃|决裂|绝望|压抑|讽刺")
+_HOOK_CRISIS_RE = re.compile(
+    r"离婚|背叛|逼签|威胁|翻脸|冷笑|苦笑|嘲讽|讥讽|自嘲|委屈|崩溃|决裂|绝望|压抑|讽刺|出局|撕|呵"
+)
 _NEG_EXPR_GUARD_RE = re.compile(
     r"不露齿|绝不[^。；]{0,8}笑|不大笑|无愉悦|不要笑|严禁[^。；]{0,8}笑|"
     r"no smile|not smiling|never grin|no grin|lips pressed|cold expression",
     re.IGNORECASE,
 )
+_CAMERA_REFRAME_ZOOM_DELTA = 0.28
+_CAMERA_REFRAME_SHIFT = 0.14
+_REUSE_TIGHT_ZOOM = 1.35
+_MAX_STATIC_IMAGE_CUT_SEC = 1.05
+_KINETIC_TRANSITIONS = {"whip_pan", "flash_white", "flash_black", "rewind"}
 
 
 def _need_str(row: dict, key: str, where: str) -> str:
@@ -274,6 +283,146 @@ def _chain_cut_starts(cuts: list[dict], seconds: float) -> dict[str, float]:
     return consumed
 
 
+def _cut_camera_points(cut: dict) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    camera = cut.get("camera")
+    if isinstance(camera, list) and len(camera) == 2:
+        try:
+            p0 = (float(camera[0][0]), float(camera[0][1]), float(camera[0][2]))
+            p1 = (float(camera[1][0]), float(camera[1][1]), float(camera[1][2]))
+            return p0, p1
+        except (TypeError, ValueError, IndexError):
+            pass
+    return (0.5, 0.5, 1.0), (0.5, 0.5, 1.0)
+
+
+def _is_overlay_state_change(prev_cut: dict, cur_cut: dict) -> bool:
+    for key in ("choice_overlay", "stamp", "cta_card", "rewrite_box", "headline"):
+        if prev_cut.get(key) != cur_cut.get(key):
+            return True
+    return False
+
+
+def _is_real_visual_cut(prev_cut: dict, cur_cut: dict) -> bool:
+    prev_media = (prev_cut.get("video") or "", prev_cut.get("image") or "")
+    cur_media = (cur_cut.get("video") or "", cur_cut.get("image") or "")
+    if prev_media != cur_media:
+        return True
+    if str(cur_cut.get("transition") or "none") in _KINETIC_TRANSITIONS:
+        return True
+    _, prev_end = _cut_camera_points(prev_cut)
+    cur_start, cur_end = _cut_camera_points(cur_cut)
+    if (
+        abs(cur_start[2] - prev_end[2]) >= _CAMERA_REFRAME_ZOOM_DELTA
+        or abs(cur_end[2] - prev_end[2]) >= _CAMERA_REFRAME_ZOOM_DELTA
+        or math.hypot(cur_start[0] - prev_end[0], cur_start[1] - prev_end[1]) >= _CAMERA_REFRAME_SHIFT
+    ):
+        return True
+    return False
+
+
+def _analyze_segment_cuts(
+    cuts: list[dict],
+    seconds: float,
+    stage: str,
+    sop_mode: str,
+    where: str,
+    *,
+    hint_prompts: bool = False,
+) -> tuple[int, int]:
+    """Enforce static-PNG caps, single-hook-per-segment, and real-vs-fake cuts."""
+    hooks_by_video: dict[str, set[str]] = {}
+    for index, cut in enumerate(cuts):
+        at = float(cut.get("at") or 0)
+        nxt = float(cuts[index + 1]["at"]) if index + 1 < len(cuts) else 1.0
+        cut_dur = max(0.0, (nxt - at) * seconds)
+        if sop_mode == "story_be_cta" and cut.get("image") and not cut.get("video"):
+            if cut_dur > _MAX_STATIC_IMAGE_CUT_SEC:
+                raise StoryboardError(
+                    f"{where} 静态图 {cut['image']} 停留 {cut_dur:.2f}s（上限 1.05s），"
+                    "全视频模式会产生 PPT 冻帧感；请改用动态视频反打或压到 ≤ 1.0s 并加推镜"
+                )
+            p0, p1 = _cut_camera_points(cut)
+            if hint_prompts and abs(p1[2] - p0[2]) < 0.10:
+                print(
+                    f"提示：{where} 静态反打 {cut['image']} 推镜幅度仅 {abs(p1[2] - p0[2]):.2f}x，建议 ≥ 0.12x 以免像定格图",
+                    file=sys.stderr,
+                )
+        hook = str(cut.get("context_hook") or "").strip()
+        if hook and cut.get("video"):
+            hooks_by_video.setdefault(str(cut["video"]), set()).add(hook)
+    for video_name, hooks in hooks_by_video.items():
+        if len(hooks) >= 2:
+            raise StoryboardError(
+                f"{where} 同一镜头素材 {video_name} 在中途更换了顶部 context_hook（共 {len(hooks)} 条），"
+                "同一段对白只允许保留 1 条核心导读，禁止靠顶部换字掩盖无新画面"
+            )
+
+    real_cuts = 1
+    fake_cuts = 0
+    for index in range(1, len(cuts)):
+        prev_cut, cur_cut = cuts[index - 1], cuts[index]
+        if _is_real_visual_cut(prev_cut, cur_cut):
+            real_cuts += 1
+        elif _is_overlay_state_change(prev_cut, cur_cut):
+            # Legitimate UI state change (choice highlight / BAD END stamp / CTA card)
+            # is allowed, but does not count as a visual camera cut.
+            continue
+        else:
+            fake_cuts += 1
+            raise StoryboardError(
+                f"{where} 第 {index + 1} 刀为伪切（同素材微缩放 < {_CAMERA_REFRAME_ZOOM_DELTA:g}x 且无画幅/转场变化）；"
+                "请切入独立反打/道具视频，或使用 ≥ 1.28x 强景别跳切"
+            )
+    return real_cuts, fake_cuts
+
+
+def _check_silent_stage_budget(
+    where: str, stage: str, seconds: float, spoken: str, cuts: list[dict], *, hint_prompts: bool
+) -> None:
+    if spoken:
+        return
+    if stage == "choice":
+        if seconds > 4.2:
+            raise StoryboardError(f"{where} 抉择段（choice）时长 {seconds:.1f}s 超限（上限 4.2s，推荐 3.0–3.8s）")
+        for cut in cuts:
+            overlay = cut.get("choice_overlay")
+            if isinstance(overlay, dict) and overlay.get("selected") is not None:
+                sel_t = float(cut.get("at") or 0) * seconds
+                hold_t = seconds - sel_t
+                if sel_t > 3.2:
+                    raise StoryboardError(
+                        f"{where} 选项阅读窗 {sel_t:.1f}s 过长（上限 3.2s，推荐 2.0–2.8s），手机端会卡顿"
+                    )
+                if hold_t > 2.2:
+                    raise StoryboardError(
+                        f"{where} 选中后停留 {hold_t:.1f}s 过长（上限 2.2s，推荐 0.7–1.0s）"
+                    )
+                if hint_prompts and hold_t > 1.2:
+                    print(
+                        f"提示：{where} 选中选项后空等 {hold_t:.1f}s，建议压至 0.7–1.0s 直接切下一动作",
+                        file=sys.stderr,
+                    )
+                break
+    elif stage in {"be", "be1", "be2"}:
+        if seconds > 3.8:
+            raise StoryboardError(
+                f"{where} 无台词坏结局段（{stage}）时长 {seconds:.1f}s 超限（上限 3.8s，推荐 2.5–3.5s）"
+            )
+        for cut in cuts:
+            if isinstance(cut.get("stamp"), dict) and float(cut.get("at") or 0) > 0:
+                stamp_t = float(cut.get("at") or 0) * seconds
+                if stamp_t > 2.2:
+                    raise StoryboardError(
+                        f"{where} 坏结局砸章前空等 {stamp_t:.1f}s 过长（上限 2.2s，推荐 ≤ 1.8s）"
+                    )
+                break
+    elif stage == "cta":
+        if seconds > 4.2:
+            raise StoryboardError(
+                f"{where} 无台词结尾引导段（cta）时长 {seconds:.1f}s 超限（上限 4.2s，推荐 3.0–3.8s）"
+            )
+
+
 def _resolve_music_drop(raw, seconds: float, cuts: list[dict], where: str):
     """True drops at 0. An event name is resolved to the same second as that picture cut."""
     if raw in (None, False):
@@ -454,6 +603,7 @@ def compile_storyboard(
             raise StoryboardError(f"道具 {prop_id} 的 appearance_zh 必须是非空字符串")
     cast_ids = _cast_ids(data)
     provider = data.get("provider") or "comfyui"
+    sop_mode = data.get("sop_mode") or "story_be_cta"
 
     lip_sync = 0
     previous_size = None
@@ -462,6 +612,9 @@ def compile_storyboard(
     jobs = []
     known_videos: dict[str, str] = {}
     missing_refs: list[str] = []
+    segment_real_cuts: list[int] = []
+    shot_meta: list[dict] = []
+    video_spans: dict[str, list[tuple[int, float, float, float, str]]] = {}
     for index, shot in enumerate(shots, 1):
         where = f"镜头 {index}"
         if not isinstance(shot, dict):
@@ -509,7 +662,14 @@ def compile_storyboard(
                     f"{where} 是坏结局（{stage}），禁止使用旁白/播音员或无归属说教；"
                     "请改用具体角色第一人称极轻收尾，或设为无台词配合环境音与 music_drop 砸章"
                 )
-        if hint_prompts and _TENSE_EMOTION_RE.search(f"{purpose} {spoken}") and not _NEG_EXPR_GUARD_RE.search(video_prompt):
+        frame_prompt_preview = _frame_prompt(shot, "prompt_frame", where)
+        if stage == "hook" and _HOOK_CRISIS_RE.search(f"{purpose} {spoken} {shot.get('context_hook') or ''}"):
+            if not _NEG_EXPR_GUARD_RE.search(f"{frame_prompt_preview}\n{video_prompt}"):
+                raise StoryboardError(
+                    f"{where} 是危机/冲突开场（hook），必须在 prompt_frame 或 prompt_video 写明负面表情禁令"
+                    "（如「绝不露齿大笑、无愉悦笑容」），防止首帧演成甜笑"
+                )
+        elif hint_prompts and _TENSE_EMOTION_RE.search(f"{purpose} {spoken}") and not _NEG_EXPR_GUARD_RE.search(video_prompt):
             print(
                 f"提示：{shot_id} 含高危压抑/讽刺情绪，建议在 prompt_video 补充负面表情禁令"
                 "（如「绝不露齿大笑、无愉悦笑容」）防演反",
@@ -656,6 +816,32 @@ def compile_storyboard(
             primary["subtitle"] = ""
         _apply_motion(shot, cuts, where)
         consumed_videos = _chain_cut_starts(cuts, float(seconds))
+        _check_silent_stage_budget(where, stage, float(seconds), spoken, cuts, hint_prompts=hint_prompts)
+        real_cuts_count, _fake_cuts_count = _analyze_segment_cuts(
+            cuts, float(seconds), stage, sop_mode, where, hint_prompts=hint_prompts,
+        )
+        segment_real_cuts.append(real_cuts_count)
+        shot_meta.append({
+            "id": shot_id,
+            "last_frame_from": last_from,
+            "has_prompt_frame": bool(frame_prompt),
+            "has_spoken": bool(spoken),
+            "seconds": float(seconds),
+            "stage": stage,
+        })
+        for cut_idx, cut in enumerate(cuts):
+            cut_vid = cut.get("video")
+            if not cut_vid:
+                continue
+            c_at = float(cut.get("at") or 0)
+            c_nxt = float(cuts[cut_idx + 1]["at"]) if cut_idx + 1 < len(cuts) else 1.0
+            c_speed = float(cut.get("speed") or 1.0)
+            c_start = float(cut.get("start") or 0.0)
+            c_end = c_start + max(0.0, (c_nxt - c_at) * float(seconds) * c_speed)
+            p0, p1 = _cut_camera_points(cut)
+            video_spans.setdefault(str(cut_vid), []).append(
+                (index, c_start, c_end, max(p0[2], p1[2]), shot_id)
+            )
         resolved_effects = _resolve_effects(shot.get("effects"), float(seconds), cuts, where)
         if resolved_effects:
             segment["effects"] = resolved_effects
@@ -725,18 +911,60 @@ def compile_storyboard(
 
     total_sec = sum(durations)
     total_cuts = sum(len(seg["shots"]) for seg in segments)
-    # Director guardrail 1: consecutive static long shots (> 4.0s with 1 cut)
+    total_real_cuts = sum(segment_real_cuts)
+    # Director guardrail 1: consecutive static long shots (> 4.0s with <= 1 real visual cut)
     static_run = 0
-    for seg in segments:
-        if seg["stage"] not in _PACE_SKIP_STAGES and seg["seconds"] > 4.0 and len(seg["shots"]) == 1:
+    for seg, real_c in zip(segments, segment_real_cuts):
+        if seg["stage"] not in _PACE_SKIP_STAGES and seg["seconds"] > 4.0 and real_c <= 1:
             static_run += 1
             if static_run >= 3:
                 raise StoryboardError(
-                    "连续 3 镜以上单镜超过 4 秒且未拆 cuts，节奏过于站桩；"
-                    "请按 A-B-R 切镜法拆出多刀 cuts 或穿插 1.2–1.8 秒反应镜"
+                    "连续 3 镜以上单镜超过 4 秒且未拆真实 cuts，节奏过于站桩；"
+                    "请按 A-B-R 切镜法拆出多刀真实 cuts 或穿插 1.2–1.8 秒反应镜"
                 )
         else:
             static_run = 0
+
+    # Expressiveness guardrail A: silent dead-air budget across full story
+    silent_sec = sum(meta["seconds"] for meta in shot_meta if not meta["has_spoken"])
+    if total_sec >= 25.0 and silent_sec / total_sec > 0.30:
+        raise StoryboardError(
+            f"全片无对白静默占比过高：{silent_sec:.1f}s / {total_sec:.1f}s（{silent_sec / total_sec * 100:.1f}% > 30%），"
+            "手机端会明显拖沓；请压缩 choice / be / cta 空窗或补充短句"
+        )
+
+    # Expressiveness guardrail B: cross-segment overlapping video reuse without >=1.35x tight crop
+    for video_rel, spans in video_spans.items():
+        for idx_a in range(len(spans)):
+            seg_a, sa, ea, za, id_a = spans[idx_a]
+            for idx_b in range(idx_a + 1, len(spans)):
+                seg_b, sb, eb, zb, id_b = spans[idx_b]
+                if seg_a == seg_b:
+                    continue
+                if sa < eb - 0.05 and sb < ea - 0.05:
+                    if max(za, zb) < _REUSE_TIGHT_ZOOM:
+                        raise StoryboardError(
+                            f"镜头 {id_a} 与 {id_b} 跨段重叠复用 {video_rel}（{sa:.1f}-{ea:.1f}s vs {sb:.1f}-{eb:.1f}s），"
+                            f"且裁切缩放仅 {max(za, zb):.2f}x < {_REUSE_TIGHT_ZOOM:g}x；请换独立反打素材或裁紧至 ≥ 1.35x 眼部/半脸特写"
+                        )
+                    if hint_prompts:
+                        print(
+                            f"提示：镜头 {id_a} 与 {id_b} 跨段借用同一视频 {video_rel}（已裁切 {max(za, zb):.2f}x），有条件建议补独立反打",
+                            file=sys.stderr,
+                        )
+
+    # Expressiveness guardrail C: consecutive locked-camera drag via last_frame_from into a silent tail
+    for prev_meta, cur_meta in zip(shot_meta, shot_meta[1:]):
+        if (
+            cur_meta["last_frame_from"] == prev_meta["id"]
+            and not cur_meta["has_prompt_frame"]
+            and not cur_meta["has_spoken"]
+            and prev_meta["seconds"] + cur_meta["seconds"] > 7.5
+        ):
+            raise StoryboardError(
+                f"镜头 {prev_meta['id']} → {cur_meta['id']} 通过 last_frame_from 连续锁死同一机位进入静音尾段，"
+                f"合计 {prev_meta['seconds'] + cur_meta['seconds']:.1f}s（> 7.5s）极易被划走；请切新动作/手机特写或压缩尾段"
+            )
 
     # Director guardrail 2: full story (>= 30s) must show a lip-sync face in the first 15s and >= 2 overall
     if total_sec >= 30.0:
@@ -757,10 +985,16 @@ def compile_storyboard(
             )
 
     if hint_prompts:
-        if total_sec >= 45.0 and total_cuts > 0 and (total_sec / total_cuts) > 3.0:
+        if total_sec >= 25.0 and 0.25 < (silent_sec / total_sec) <= 0.30:
             print(
-                f"提示：当前总时长 {total_sec:.1f}s、共 {total_cuts} 刀（平均 {total_sec / total_cuts:.2f}s/刀 > 3.0s），"
-                "建议在画外音或反应段拆出更多 cuts 保持动感",
+                f"提示：当前无对白静默占 {silent_sec / total_sec * 100:.1f}%（{silent_sec:.1f}s / {total_sec:.1f}s），"
+                "建议压到 25% 以内以保持手机端紧迫感",
+                file=sys.stderr,
+            )
+        if total_sec >= 35.0 and total_real_cuts > 0 and (total_sec / total_real_cuts) > 3.0:
+            print(
+                f"提示：当前总时长 {total_sec:.1f}s、真实画面切镜 {total_real_cuts} 刀（平均 {total_sec / total_real_cuts:.2f}s/刀 > 3.0s；"
+                f"含叠层共 {total_cuts} 刀），建议在画外音或反应段拆出更多真实 cuts",
                 file=sys.stderr,
             )
         missing_fx = [
@@ -852,12 +1086,13 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
         "",
         "只记录观众按时间能看到的内容。盲测时只发这一份，不要附理解稿、生成提示词或人设说明。",
         "",
-        "逐条挑刺，五项都要过。任一项不通过，就打回改 storyboard.json。",
+        "逐条挑刺，六项都要过。任一项不通过，就打回改 storyboard.json。",
         "1. 人物认领：每个人为什么在这里。只出现在选项按钮里的名字不算介绍。",
         "2. 突发设定拦截：身份、继承权、旧仇有没有突然蹦出来，而且这句自己也没把因果说完。",
         "3. 因果咬合：结尾人物凭什么接得上前面的选择。只报名字、不给动机，不算埋上。",
         "4. 去说明书腔：有没有「他的××叫某某」这种给观众上课的台词。",
         "5. 语速时长匹配：用每段秒数对字幕字数，字少会不会说完发呆，字多会不会念不完。口型镜还要能看清脸和嘴。",
+        "6. 节奏与视觉冲突：前 3 秒画面是否立刻交代冲突而非寒暄微笑；无对白静默是否 ≤ 25%；是否存在同机位连拖超过 7 秒。",
         "",
         "三问因果自测（看完全文后用一句话作答，任一答不上来即阻断）：",
         "- Q1：谁想要什么、眼前卡在什么死局？",
@@ -867,6 +1102,8 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
     ]
     total_sec_bt = 0.0
     total_cuts_bt = 0
+    real_cuts_bt = 0
+    silent_sec_bt = 0.0
     lip_total_bt = 0
     lip_early_bt = 0
     be_speakers_bt = []
@@ -875,20 +1112,31 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
             continue
         sec_bt = segments[idx_bt]["seconds"] if segments is not None else s_bt.get("seconds")
         dur_bt = float(sec_bt) if isinstance(sec_bt, (int, float)) and not isinstance(sec_bt, bool) else 0.0
-        if s_bt.get("lip_sync") is True and str(s_bt.get("subtitle") or "").strip():
+        spoken_bt = str(s_bt.get("subtitle") or "").strip()
+        if not spoken_bt:
+            silent_sec_bt += dur_bt
+        if s_bt.get("lip_sync") is True and spoken_bt:
             lip_total_bt += 1
             if total_sec_bt < 15.0:
                 lip_early_bt += 1
-        cuts_bt = s_bt.get("cuts") if isinstance(s_bt.get("cuts"), list) and s_bt.get("cuts") else [s_bt]
+        cuts_bt = (
+            segments[idx_bt]["shots"]
+            if segments is not None
+            else (s_bt.get("cuts") if isinstance(s_bt.get("cuts"), list) and s_bt.get("cuts") else [s_bt])
+        )
         total_cuts_bt += len(cuts_bt)
+        real_cuts_bt += 1 + sum(
+            1 for c_i in range(1, len(cuts_bt)) if _is_real_visual_cut(cuts_bt[c_i - 1], cuts_bt[c_i])
+        )
         if str(s_bt.get("stage") or "") in {"be", "be1", "be2"}:
             be_speakers_bt.append(str(s_bt.get("speaker") or "静音").strip() or "静音")
         total_sec_bt += dur_bt
-    avg_cut_bt = (total_sec_bt / total_cuts_bt) if total_cuts_bt else 0.0
+    avg_real_bt = (total_sec_bt / real_cuts_bt) if real_cuts_bt else 0.0
+    silent_pct_bt = round(silent_sec_bt / total_sec_bt * 100) if total_sec_bt else 0
     be_desc_bt = "、".join(be_speakers_bt) if be_speakers_bt else "无"
     lines += [
-        f"视觉节奏摘要：总时长 {total_sec_bt:.1f}s｜共 {total_cuts_bt} 刀（平均 {avg_cut_bt:.2f}s/刀）"
-        f"｜正脸口型 {lip_total_bt} 镜（前 15s：{lip_early_bt} 镜）｜BE 视角：{be_desc_bt}",
+        f"视觉节奏摘要：总时长 {total_sec_bt:.1f}s｜真实切镜 {real_cuts_bt} 刀（平均 {avg_real_bt:.2f}s/刀；含叠层共 {total_cuts_bt} 刀）"
+        f"｜无对白静默 {silent_sec_bt:.1f}s（{silent_pct_bt}%）｜正脸口型 {lip_total_bt} 镜（前 15s：{lip_early_bt} 镜）｜BE 视角：{be_desc_bt}",
         "",
     ]
     cursor = 0.0

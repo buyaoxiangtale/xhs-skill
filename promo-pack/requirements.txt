@@ -1,5 +1,7 @@
 # promo-pack 依赖
 # 必需
 Pillow>=10.0.0
-# 可选（视频/音效编码；没装且系统无 ffmpeg 时会自动回退）
+# HTML 封面和叠字；安装后还需运行 python -m playwright install chromium
+playwright>=1.40
+# 系统无 FFmpeg 时提供视频/音效编码器
 imageio-ffmpeg>=0.4.9

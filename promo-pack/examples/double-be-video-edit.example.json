@@ -1,5 +1,5 @@
 {
-  "sop_mode": "double_be_rewrite",
+  "sop_mode": "be_rewrite",
   "lang": "zh",
   "theme": "noir_cinema",
   "accent": "#d4b88c",

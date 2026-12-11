@@ -2,7 +2,7 @@
 
 > **核心公式**：`高质感强钩子开场` → `推进至关键抉择点` → `故意示范 1 个或 2 个憋屈/意难平坏结局` → `亮出 if_line（展示好选项/实时改写破局起势）` → `留白引导用户去平台自己做出好结局`。
 > **适用范围**：强戏剧冲突视觉小说（暗黑言情、悬疑推理、古风权谋、无限流生存、都市复仇），支持中文（小红书 / 抖音 / B站）与英文（TikTok / IG Reels）。
-> 若希望采用**100% 全视频模型驱动 + 保留 H3 原生配音 + 完整播完故事并故意选错进坏结局后再在结尾弹窗**，请改用 `sop_mode: "story_be_cta"`，详见 [story-video-sop.md](story-video-sop.md)。
+> 若希望采用**先配音再生成全视频，完整演到选错后的坏结局，片尾弹出引导卡**，请改用 `sop_mode: "story_be_cta"`，详见 [story-video-sop.md](story-video-sop.md)。
 
 ---
 
@@ -18,7 +18,7 @@
 | **产品露出时机** | 坏结局打完后（**第 16 秒后**，不早于 12 秒） | 两次坏结局情绪拉满后（**第 26 秒后**，不早于 20 秒） |
 | **前 3 秒铁律** | **零片头、零 Logo、零软件功能介绍**；首帧直接进入高颜值危机画面 ||
 | **改写/好选项红线** | **只演反转起势或亮出选项入口，绝不演完好结局**，把做出好结局的爽感留给平台落地页 ||
-| **画面安全区** | 9:16 竖屏底部 **22%** 与右侧 **15%** 留给平台 UI，核心字幕/输入框不得落入其中 ||
+| **画面安全区** | 9:16 竖屏底部 **22%** 与右侧 **15%** 留给平台 UI，成片的核心字幕和输入框放在此区之外。全视频 SOP 的底部 25% 指生成底图时预留的构图空间 ||
 
 ---
 
@@ -46,8 +46,8 @@
 | **⑤ 留白 + CTA** | 36–45s | `stage: "cta"`；新表情定格 + 引导提问 | `layout: "choice_ending"`（或引导页） | 鼓点干脆收尾（`sfx_drum`） |
 
 参考模板：
-- 3:4 图文模板：[examples/double-be-post.example.json](file:///d:/fbh_projeect/xhs-skill/examples/double-be-post.example.json)
-- 9:16 视频模板：[promo-pack/examples/double-be-video-edit.example.json](file:///d:/fbh_projeect/xhs-skill/promo-pack/examples/double-be-video-edit.example.json)
+- 3:4 图文模板：[examples/double-be-post.example.json](../examples/double-be-post.example.json)
+- 9:16 视频模板：[promo-pack/examples/double-be-video-edit.example.json](../promo-pack/examples/double-be-video-edit.example.json)
 
 ---
 
@@ -67,11 +67,11 @@
 
 ## 五、上线前 8 项必查与数据调优
 
-启用 `sop_mode: "double_be_rewrite"` 后，`compose_screens.py` 会在 `发布审核单.md` 中、`promo_pack.py` 会在 `剪辑时间表.md` 中自动输出以下校验指标与清单：
+启用 `sop_mode: "be_rewrite"` 后，`compose_screens.py` 会在 `发布审核单.md` 中、`promo_pack.py` 会在 `剪辑时间表.md` 中自动输出以下校验指标与清单：
 - [ ] 前 3 秒无片头、无 Logo，第一眼看懂危机
 - [ ] 总时长 <= 45 秒，无超过 2 秒的静音或静态冷场
-- [ ] BE 1（憋屈）与 BE 2（意难平）情绪反差清晰
-- [ ] 第 26 秒后亮出的 `if_line` 输入框在手机竖屏清晰可读
+- [ ] 单 BE 的代价清晰；双 BE 的两次失败有情绪递进
+- [ ] 按单 BE / 双 BE 对应时机亮出的 `if_line` 输入框在手机竖屏清晰可读
 - [ ] 实时改写新结局只演“反转刚起势”，未剧透完整结果
 - [ ] 核心字幕、选项与输入框避开平台底部 22% 与右侧 15% UI 遮挡区
 - [ ] 手机实测点击主页链接 3 秒直达同款节点且免登录开玩

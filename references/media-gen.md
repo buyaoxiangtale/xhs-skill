@@ -122,5 +122,5 @@ python scripts/media_gen.py video `
 
 1. **提示词用详细的英文书写**（服务端提示词放大器已关闭，细节描述越具体成片越稳）。
 2. **明确要求无字底图**：文生图/改图封面提示词末尾加上 `no text, no watermark, no speech bubbles, clean composition`，后期统一交给 `compose_screens.py` / `promo-pack` 的思源宋体/鸿蒙黑体排字。
-3. **落盘即做 Gate 2 视觉验收**：生成 PNG/MP4 后，用 `read_file` 看图检查脸、手、道具和伪字；发现瑕疵改英文提示词重新生成，再放进 `post.json` 或 `video-edit.json`。
+3. **落盘即做 Gate 2 视觉验收**：生成 PNG/MP4 后，用支持看图的工具查看成图或视频抽帧检查脸、手、道具和伪字；发现瑕疵改英文提示词重新生成，再放进 `post.json` 或 `video-edit.json`。
 4. **出处合规**：`post.json` 的 `source` 只写 `"宣发补绘（AI 生图）"` 或 `"AI 图生视频开场 CG"`，严禁把任何服务器 IP、用户名、远端路径或密钥写入作品包或 `manifest.json`。

@@ -1,5 +1,7 @@
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from argparse import Namespace
@@ -34,6 +36,23 @@ class EditorialRenderRegression(unittest.TestCase):
             self.assertEqual(pp.cmd_images(self.args), 0)
         self.assertEqual(render.call_args_list[0].args[1]["text"], "夜里别突然热心。")
         self.assertEqual(card.call_args.args[2:4], ("徒弟", "我按规程走。"))
+
+    def test_cli_reads_relative_art_from_pack_directory(self):
+        from PIL import Image
+
+        project = self.root / "作品"
+        project.mkdir()
+        Image.new("RGB", (64, 64), "green").save(project / "art.png")
+        (project / "pack.json").write_text(json.dumps({
+            "project": "试排", "images": [{"path": "art.png"}]
+        }), encoding="utf8")
+        subprocess.run([sys.executable, "-X", "utf8", pp.__file__, "--workdir", project.name,
+                        "images", "--profiles", "xhs_34"], cwd=self.root, check=True,
+                       capture_output=True)
+        manifest = next(project.glob("*/images_manifest.json"))
+        rendered = json.loads(manifest.read_text("utf8"))["xhs_34"][0]
+        with Image.open(rendered) as picture:
+            self.assertEqual(picture.getpixel((540, 720)), (0, 128, 0))
 
     def test_template_stays_in_work_area_then_final_copy_delivers(self):
         with redirect_stdout(io.StringIO()):

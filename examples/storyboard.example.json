@@ -23,8 +23,8 @@
   "props": [
     {
       "id": "folder",
-      "appearance": "one cream acquisition folder, no readable text",
-      "appearance_zh": "一只米白色收购文件夹，封面无可读文字"
+      "appearance": "one cream acquisition folder holding a printed contract sheet with dark gray header bar, two columns of blurred gray body text lines, and two dashed signature boxes with a faint red stamp frame at the bottom, no readable text",
+      "appearance_zh": "一只米白色收购文件夹，内页是印有深灰页眉横条、双栏模糊灰色条款线条和底部双签名栏及红章框的印刷合同，小字自然失焦无乱码"
     },
     {
       "id": "phone",
@@ -118,7 +118,7 @@
           "caption": "subtitle",
           "camera": [
             [0.5, 0.46, 1.0],
-            [0.5, 0.42, 1.18]
+            [0.5, 0.42, 1.32]
           ]
         }
       ],

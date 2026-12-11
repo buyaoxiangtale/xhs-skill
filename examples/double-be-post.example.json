@@ -3,7 +3,7 @@
   "work_title": "《夜班不宜结丹》",
   "theme": "noir_cinema",
   "renderer": "html",
-  "sop_mode": "double_be_rewrite",
+  "sop_mode": "be_rewrite",
   "editorial_brief": "作品理解稿.md",
   "chapter_tag": "第一章 · 值班室",
   "text_overflow": "paginate",

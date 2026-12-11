@@ -12,6 +12,7 @@ def read_pack(workdir, *, images_only=False, include_edit=True):
     post = workdir / (source or "post.json")
     if source or (post.is_file() and "editorial_brief" in json.loads(post.read_text("utf-8-sig"))):
         roots = [Path(os.environ["XHS_VN_SKILL_DIR"])] if os.environ.get("XHS_VN_SKILL_DIR") else []
+        roots.append(Path(__file__).resolve().parents[2])  # shared source in a complete checkout
         roots += [Path.home() / folder / "skills" / "xhs-vn-post"
                   for folder in (".agents", ".claude", ".codex")]
         for root in roots:

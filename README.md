@@ -1,20 +1,22 @@
 # xhs-vn-post
 
-为 if_line 视觉小说制作小红书、小黑盒图文素材与发布审核包。支持背景、透明立绘和原剧本对白合成，也可混排封面、CG 与角色卡；统一输出 1080×1440 图片、顺序预览、文案和文件校验清单。
-
-本仓库是 skill 的开发源码。完整操作入口见 [SKILL.md](SKILL.md)，配置字段见 [references/config.md](references/config.md)。脚本只生成本地审核包，实际发布须由用户审核后交给对应发布 skill。
+从视觉小说或 if_line 原作选戏，制作小红书、小黑盒图文轮播、坏结局改写短视频和全视频互动短片。按[制作入口的任务表](SKILL.md)选择流程。已有定稿素材可直接交给 [promo-pack](promo-pack/SKILL.md) 出封面、剪片和打包。配置字段见[配置说明](references/config.md)。素材交付到本地，发布前须由用户审核完整版本并明确同意。
 
 ## 本地开发
 
-需要 Python 3.10+、Pillow 和可用中文字体。Windows 默认探测微软雅黑或黑体；Linux 可安装 Noto CJK；也可在作品配置的 `font` 字段指定字体路径。
+需要 Python 3.10+ 和中文字体。基础图文用 Pillow，主题、卡片和 HTML 版式还需要 Playwright 及其配套 Chromium。Windows 默认探测微软雅黑或黑体；Linux 可安装 Noto CJK；也可在作品配置的 `font` 字段指定字体路径。
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r promo-pack/requirements.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
 .\.venv\Scripts\python.exe -m unittest discover -s scripts -p "test_*.py" -v
+.\.venv\Scripts\python.exe -m unittest discover -s promo-pack/scripts -p "test_*.py" -v
 ```
 
-Linux/macOS 将以上解释器路径替换为 `.venv/bin/python`。
+Linux/macOS 将解释器路径替换为 `.venv/bin/python`。Linux 首次安装浏览器可用 `python -m playwright install --with-deps chromium`（在虚拟环境中）。视频编码使用系统 FFmpeg 或 promo-pack 依赖中的 imageio-ffmpeg。
+
+仅使用传统 scene/image 布局时可只装 Pillow。指定 HTML 或使用卡片布局时，缺 Chromium 会报错。`renderer: auto` 在缺少浏览器且无卡片时可回退到 Pillow；视频封面和字幕叠加也有 Pillow 回退，效果以实际成品为准。
 
 ## 生成素材
 
@@ -42,5 +44,7 @@ New-Item -ItemType Junction -Path "$env:USERPROFILE\.claude\skills\xhs-vn-post" 
 ```
 
 安装位置必须尚不存在；如果已有普通目录，先移到 `skills` 目录之外备份，再创建链接，避免备份被当成另一份 skill 加载。其他客户端按其实际 skills 目录选择安装位置；已有入口若链接到这个安装位置，可继续复用。
+
+Antigravity 跨项目使用时，如果 `/skills` 没列出目录联接指向的技能，可在个人 `~/.gemini/config/skills.json` 的 `entries` 中把 `path` 直接指向技能的实体目录。也可登记普通父目录，用 `include_only` 限定子目录名。如果父目录本身就是技能（例如本仓库），请直接登记嵌套的 `promo-pack` 目录。新会话运行 `/skills` 检查。该文件保存在本机，格式见 [Antigravity 发现清单](https://antigravity.google/docs/customization-discovery/)。
 
 `xiaohongshu-upload` 和 `xiaoheihe-article-publish` 为可选的实际发布能力，不是离线合成的运行依赖。

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -380,6 +381,8 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
                     "", "## 全视频故事 → 坏结局 → 平台弹窗 SOP 质检", "",
                     f"- 总时长：{sop_report['metrics']['total_seconds']}s（推荐 45–65s，上限 75s）",
                     f"- 切镜密度：{sop_report['metrics'].get('total_cuts', 0)} 刀（平均 {sop_report['metrics'].get('avg_cut_seconds', 0)}s/刀）",
+                    f"- 真实画面切镜：{sop_report['metrics'].get('visual_cuts', 0)} 刀（平均 {sop_report['metrics'].get('avg_visual_cut_seconds', 0)}s/刀；伪切 {sop_report['metrics'].get('fake_cuts', 0)} 处）",
+                    f"- 无对白静默占比：{sop_report['metrics'].get('silent_seconds', 0)}s（{round(sop_report['metrics'].get('silent_ratio', 0) * 100)}%，建议 ≤ 25%）",
                     f"- 全视频片段占比：{round(sop_report['metrics']['video_cut_ratio'] * 100)}%",
                     f"- 选项露出时刻：{sop_report['metrics']['choice_start_seconds']}s",
                     f"- 互动选错时刻：{sop_report['metrics']['choice_selected_seconds']}s",
@@ -1199,7 +1202,11 @@ def cmd_make_dist(args) -> int:
             rel = p.relative_to(SKILL_DIR).as_posix()
             if p.is_dir():
                 continue
-            if banned.search(rel):
+            if rel.startswith("examples/demo/"):
+                # The demo can be rebuilt from these two inputs, even after a local trial run.
+                if rel not in {"examples/demo/pack.json", "examples/demo/make_demo_images.py"}:
+                    continue
+            elif banned.search(rel):
                 continue
             if p.suffix in {".png", ".jpg", ".wav", ".mp3", ".mp4"} and "examples" not in rel:
                 continue
@@ -1409,7 +1416,20 @@ def main() -> int:
     p.add_argument("--all", action="store_true")
     p.add_argument("--llm", action="store_true")
     args = ap.parse_args()
+    if args.cmd in {"plan", "images", "video", "animatic", "copy", "check", "review", "run"}:
+        # Existing pack.json and hand-edited shots.json can both contain relative assets.
+        workdir = Path(args.workdir).resolve()
+        previous = Path.cwd()
+        os.chdir(workdir)
+        try:
+            args.workdir = str(workdir)
+            return dispatch(args)
+        finally:
+            os.chdir(previous)
+    return dispatch(args)
 
+
+def dispatch(args) -> int:
     if args.cmd == "doctor":
         return cmd_doctor(args)
     if args.cmd == "init":

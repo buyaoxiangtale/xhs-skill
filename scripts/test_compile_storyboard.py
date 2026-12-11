@@ -480,10 +480,18 @@ class CompileStoryboardTests(unittest.TestCase):
         with self.assertRaisesRegex(cs.StoryboardError, "连续 3 镜以上单镜超过 4 秒"):
             cs.compile_storyboard(self.story(static_three), source=Path("storyboard.json"))
 
-        # Splitting the middle shot into 2 cuts resolves the static run
+        # Splitting the middle shot with a fake cut on the same clip must fail,
+        # while cutting to an independent video asset resolves the static run.
         static_three[1]["cuts"] = [
             {"at": 0.0, "video": "assets/clip_02.mp4", "caption": "none"},
             {"at": 0.5, "video": "assets/clip_02.mp4", "caption": "none"},
+        ]
+        with self.assertRaisesRegex(cs.StoryboardError, "伪切"):
+            cs.compile_storyboard(self.story(static_three), source=Path("storyboard.json"))
+
+        static_three[1]["cuts"] = [
+            {"at": 0.0, "video": "assets/clip_02.mp4", "caption": "none"},
+            {"at": 0.5, "video": "assets/clip_02_b.mp4", "caption": "none"},
         ]
         cs.compile_storyboard(self.story(static_three), source=Path("storyboard.json"))
 
@@ -511,6 +519,138 @@ class CompileStoryboardTests(unittest.TestCase):
         with contextlib.redirect_stderr(buf):
             cs.compile_storyboard(self.story([sarcastic]), source=Path("storyboard.json"), hint_prompts=True)
         self.assertIn("负面表情禁令", buf.getvalue())
+
+    def test_expressiveness_guardrails_block_fake_cuts_dead_air_static_png_reuse_and_hook_smile(self):
+        # 1) Fake cut (<1.28x micro zoom on same clip) and mid-segment context_hook switch
+        fake = _shot(1, "medium", 4.0, "五周年快乐。")
+        fake["cuts"] = [
+            {
+                "at": 0.0, "video": "assets/clip_01.mp4", "subtitle": "五周年快乐。",
+                "context_hook": "五周年他送来离婚协议",
+            },
+            {
+                "at": 0.5, "video": "assets/clip_01.mp4", "subtitle": "五周年快乐。",
+                "camera": [[0.5, 0.5, 1.15], [0.5, 0.5, 1.15]],
+                "context_hook": "五周年他送来离婚协议",
+            },
+        ]
+        with self.assertRaisesRegex(cs.StoryboardError, "伪切"):
+            cs.compile_storyboard(self.story([fake]), source=Path("storyboard.json"))
+
+        # >= 1.28x strong reframe passes, unless context_hook changes mid-segment on same video
+        fake["cuts"][1]["camera"] = [[0.5, 0.45, 1.32], [0.5, 0.45, 1.32]]
+        cs.compile_storyboard(self.story([fake]), source=Path("storyboard.json"))
+        fake["cuts"][1]["context_hook"] = "换了一句顶部小字"
+        with self.assertRaisesRegex(cs.StoryboardError, "context_hook"):
+            cs.compile_storyboard(self.story([fake]), source=Path("storyboard.json"))
+
+        # 2) Silent stage budgets: choice / silent be / silent cta / >30% silent ratio
+        over_choice = _shot(1, "medium", 5.2)
+        over_choice["stage"] = "choice"
+        over_choice["cuts"] = [
+            {
+                "at": 0.0, "video": "assets/clip_01.mp4", "caption": "none",
+                "choice_overlay": {"prompt": "选", "options": ["A", "B"], "selected": None},
+            },
+            {
+                "at": 0.75, "video": "assets/clip_01.mp4", "caption": "none",
+                "choice_overlay": {"prompt": "选", "options": ["A", "B"], "selected": 0},
+            },
+        ]
+        with self.assertRaisesRegex(cs.StoryboardError, "choice"):
+            cs.compile_storyboard(self.story([over_choice]), source=Path("storyboard.json"))
+
+        slow_read_choice = _shot(1, "medium", 4.1)
+        slow_read_choice["stage"] = "choice"
+        slow_read_choice["cuts"] = [
+            {
+                "at": 0.0, "video": "assets/clip_01.mp4", "caption": "none",
+                "choice_overlay": {"prompt": "选", "options": ["A", "B"], "selected": None},
+            },
+            {
+                "at": 0.85, "video": "assets/clip_01.mp4", "caption": "none",
+                "choice_overlay": {"prompt": "选", "options": ["A", "B"], "selected": 0},
+            },
+        ]
+        with self.assertRaisesRegex(cs.StoryboardError, "选项阅读窗"):
+            cs.compile_storyboard(self.story([slow_read_choice]), source=Path("storyboard.json"))
+
+        slow_be = _shot(1, "wide", 4.5)
+        slow_be["stage"] = "be"
+        with self.assertRaisesRegex(cs.StoryboardError, "坏结局段"):
+            cs.compile_storyboard(self.story([slow_be]), source=Path("storyboard.json"))
+
+        slow_cta = _shot(1, "close", 4.8)
+        slow_cta["stage"] = "cta"
+        with self.assertRaisesRegex(cs.StoryboardError, "结尾引导段"):
+            cs.compile_storyboard(self.story([slow_cta]), source=Path("storyboard.json"))
+
+        # Full story >30% silent dead air fails
+        sizes = ("medium", "detail", "wide", "ots", "medium", "detail", "wide", "ots")
+        too_silent = [
+            _shot(1, sizes[0], 3.4, "五年的情分，今天两清。", lip=True),
+            _shot(2, sizes[1], 3.6),
+            _shot(3, sizes[2], 3.3),
+            _shot(4, sizes[3], 3.5, "你走吧，别再来找我。"),
+            _shot(5, sizes[4], 3.2),
+            _shot(6, sizes[5], 3.5, "好，我们两清。"),
+            _shot(7, sizes[6], 3.7),
+            _shot(8, sizes[7], 3.4, "再见，祝你一切顺利。", lip=True),
+        ]
+        with self.assertRaisesRegex(cs.StoryboardError, "静默占比过高"):
+            cs.compile_storyboard(self.story(too_silent), source=Path("storyboard.json"))
+
+        # 3) Static PNG reaction cut >1.05s fails in story_be_cta, <=1.0s passes
+        static_png_shot = _shot(1, "ots", 4.0, "腾出位置，公司都是我的了。")
+        static_png_shot["cuts"] = [
+            {"at": 0.0, "video": "assets/clip_01.mp4", "subtitle": "腾出位置，公司都是我的了。"},
+            {"at": 0.6, "image": "assets/reaction_01.png", "subtitle": "腾出位置，公司都是我的了。"},
+        ]
+        with self.assertRaisesRegex(cs.StoryboardError, "PPT 冻帧"):
+            cs.compile_storyboard(self.story([static_png_shot]), source=Path("storyboard.json"))
+
+        static_png_shot["cuts"][1]["at"] = 0.78  # 0.88s <= 1.05s
+        cs.compile_storyboard(self.story([static_png_shot]), source=Path("storyboard.json"))
+
+        # 4) Cross-segment overlapping video reuse without >=1.35x tight crop fails
+        reuse_a = _shot(1, "medium", 3.0, "第一句。")
+        reuse_a["video"] = "assets/clip_shared.mp4"
+        reuse_b = _shot(2, "close", 3.0, "第二句。")
+        reuse_b["video"] = "assets/clip_shared.mp4"
+        with self.assertRaisesRegex(cs.StoryboardError, "跨段重叠复用"):
+            cs.compile_storyboard(self.story([reuse_a, reuse_b]), source=Path("storyboard.json"))
+
+        reuse_b["camera"] = [[0.5, 0.4, 1.4], [0.5, 0.4, 1.4]]
+        cs.compile_storyboard(self.story([reuse_a, reuse_b]), source=Path("storyboard.json"))
+
+        # 5) Crisis hook without negative expression guard fails; adding guard passes
+        bad_hook = _shot(1, "close", 3.5, "熬了五个通宵的合同……呵，五周年快乐。", lip=True)
+        bad_hook["stage"] = "hook"
+        bad_hook["purpose"] = "五周年收到离婚协议，冷笑按住文件"
+        bad_hook["prompt_frame"] = "She holds the folder on the table."
+        bad_hook["prompt_video"] = "She looks up slowly."
+        with self.assertRaisesRegex(cs.StoryboardError, "负面表情禁令"):
+            cs.compile_storyboard(self.story([bad_hook]), source=Path("storyboard.json"))
+
+        bad_hook["prompt_video"] = "She looks up coldly, no smile, never grin, lips pressed."
+        cs.compile_storyboard(self.story([bad_hook]), source=Path("storyboard.json"))
+
+        # 6) Consecutive last_frame_from locked camera into silent tail >7.5s fails
+        drag_a = _shot(1, "close", 4.2, "我等了一晚，你还是没打过来。")
+        drag_b = _shot(2, "medium", 3.6)
+        drag_b.pop("prompt_frame")
+        drag_b["stage"] = "cta"
+        drag_b["last_frame_from"] = "V1"
+        with self.assertRaisesRegex(cs.StoryboardError, "last_frame_from"):
+            cs.compile_storyboard(self.story([drag_a, drag_b]), source=Path("storyboard.json"))
+
+        # Blind timeline surfaces real cuts and silent ratio
+        ok_a = _shot(1, "close", 3.2, "五周年快乐。")
+        ok_b = _shot(2, "detail", 2.4)
+        ok_edit, _ = cs.compile_storyboard(self.story([ok_a, ok_b]), source=Path("storyboard.json"))
+        tl = cs.render_blind_timeline(self.story([ok_a, ok_b]), ok_edit["segments"])
+        self.assertIn("真实切镜 2 刀", tl)
+        self.assertIn("无对白静默 2.4s", tl)
 
 
 if __name__ == "__main__":

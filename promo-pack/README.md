@@ -12,22 +12,24 @@
 
 ## 安装
 
-把整个 `promo-pack/` 目录复制到你的 agent 技能目录：
+配合视觉小说原作推荐时，保留完整仓库，客户端的 `promo-pack` 入口可链接到其中的 `promo-pack/`。脚本从实际源码位置寻找共享模块。在其他目录单独复制安装时，通用 `pack.json` 素材包可独立使用。要读取作品理解稿或共享 SOP，需另装 `xhs-vn-post`，可设置 `XHS_VN_SKILL_DIR` 为其绝对路径。
 
-- Claude Code / ZCode：`~/.agents/skills/` 或 `~/.claude/skills/`
-- 也可以放任意位置直接命令行调用：`python scripts/promo_pack.py --help`
+Python 3.10+，需要中文字体。安装本目录的依赖和浏览器：
 
-依赖：Python 3.10+，Pillow（必需）；ffmpeg（视频/音效需要，找不到时自动用 imageio-ffmpeg，再找不到给出安装指引）。
-
+```sh
+python -m pip install -r requirements.txt
+python -m playwright install chromium
 ```
-pip install -r requirements.txt
-```
+
+Playwright Chromium 用于 HTML 封面和视频叠字，启动失败时这两项回退到 Pillow。视频编码使用系统 FFmpeg 或 imageio-ffmpeg。下文命令从本技能目录执行；从作品目录执行时请把脚本换成其绝对路径，`--workdir` 指向作品目录。
 
 ## 作品介绍
 
-先按 [SKILL.md](SKILL.md) 阅读原作、写作品理解稿，并与 xhs-vn-post 共用 post.json。进入本目录运行 `python scripts/promo_pack.py --workdir 作品目录 run` 生成完整审核包。实际发布须另行取得用户对该版的明确同意。
+从原作选戏、写推荐或设计剧情短片时，先读 `xhs-vn-post` 的入口。已有共用的 `post.json` 和作品理解稿后，按[剪辑和打包流程](SKILL.md)生成本地审核包。
 
 ## 通用素材包
+
+试跑仓库示例时，从本技能目录依次执行 `python scripts/promo_pack.py --workdir examples/demo plan` 和 `python scripts/promo_pack.py --workdir examples/demo images`。使用 `make-dist` 的 ZIP 时，先执行 `python examples/demo/make_demo_images.py` 重建示例素材。
 
 ```
 # 1. 体检：环境缺什么一目了然
@@ -44,15 +46,15 @@ python scripts/promo_pack.py --workdir 我的宣发 copy       # 出文案
 python scripts/promo_pack.py --workdir 我的宣发 check      # 机检
 
 # 或一条龙：
-python scripts/promo_pack.py --workdir 我的宣发 run --all
+python scripts/promo_pack.py --workdir 我的宣发 run
 ```
 
 ## 安全与边界（必读）
 
 - 本工具**不含任何账号凭据**，也**不执行任何发布动作**
 - 私有配置（服务器地址、密码、API key）放 `~/.promo-pack/private/` 或环境变量，绝不写进本目录
-- `make_dist.py` 打包分发时会强制排除 private/、.env、cookie、日志
-- ifline 适配器只通过 HTTP 接口访问（登录 → 列项目 → 下载素材），不直连数据库；直连数据库的兜底必须显式 `--allow-local-db` 且仅本机可用
+- 分享素材包前核对交付清单，私有配置、凭据和日志留在本机
+- if_line 适配器通过 HTTP 接口读取项目和素材。
 
 ## 目录结构
 
@@ -69,7 +71,7 @@ scripts/sfx.py                合成音效
 scripts/copywriter.py         文案生成
 scripts/adapters/folder.py    通用图片目录适配器
 scripts/adapters/ifline.py    if_line 后端适配器（可选）
-examples/demo/                可直接试跑的示例
+examples/demo/                示例配置与素材，用 plan 重建镜头清单，用 images 生成图文
 ```
 
 ## License

@@ -1,11 +1,20 @@
 ---
 name: xhs-vn-post
-description: 为视觉小说制作小红书、小黑盒图文推荐。从原作和路线选戏，用原作画面或宣发插画制作手机轮播，核对上屏文字与数字，交付有序图片、完整文案和发布审核包。可与 promo-pack 共用理解稿和视频介绍词。实际发布须经用户明确审核。
+description: 从视觉小说或 if_line 原作选戏，为小红书、小黑盒做图文轮播，或为抖音、B站、TikTok 等策划剧情短视频。适用于作品推荐、坏结局（BE）改写、全视频互动短片、分镜和角色配音。交付本地审核包，实际发布另须用户明确同意。
 ---
 
-# 视觉小说图文推荐
+# 视觉小说图文与剧情短片
 
-**人话摘要**　先读到一场值得推荐的戏，再让一个没玩过的人看图也能懂。封面给人翻页的理由，内页把这件事演给他看，正文补上推荐人的判断。交付时让用户直接看到成图和完整待发文案。
+## 选择制作流程
+
+| 任务 | 何时用 | 先读 | 核心脚本 |
+| --- | --- | --- | --- |
+| 作品推荐 | 从原作选戏做轮播，或配套做有声推荐 | [阅读与选戏](references/story-editing.md)。出图读[图文编排](references/carousel.md)和[视觉检查](references/aesthetic-craft.md)，剪片读[剪辑与表演](promo-pack/references/directing.md) | 图文用 `scripts/compose_screens.py`，视频用 `promo-pack/scripts/promo_pack.py` |
+| `be_rewrite` | 用一至两个坏结局引出改写或好选项，做图文或短视频 | [坏结局改写 SOP](references/double-be-sop.md)，图文沿用视觉检查 | 按交付物使用上一行的图文或视频脚本 |
+| `story_be_cta` | 完整演一段故事，在关键处选错进坏结局，片尾弹出 if_line 引导卡 | [全视频故事 SOP](references/story-video-sop.md) 和[导演分镜](references/director-storyboarding.md) | `scripts/compile_storyboard.py` 编译，用户审剧本后按 SOP 配音、预演、生成和剪辑 |
+| 已选素材打包 | 图片、镜头或录音已选好，只需做封面、剪片、多平台文案或机检 | [promo-pack 素材包入口](promo-pack/SKILL.md) | `promo-pack/scripts/promo_pack.py` |
+
+文档和脚本随本入口定位。下文及参考文档中的 `scripts/` 相对于所属技能目录。从业务仓库调用时，用技能脚本的绝对路径，或先解析作品路径再切换到技能目录。配置内的素材、字体及输出路径始终相对于配置文件。
 
 ## 接到作品后
 
@@ -13,16 +22,11 @@ description: 为视觉小说制作小红书、小黑盒图文推荐。从原作�
 
 在 if_line 中先读目标仓库的 CLAUDE.md。使用已完成的原作素材、透明原立绘和可定位的对白。可读同一版本的导出、公开快照、当前项目情景或阅读器实机。章节脚本可从现有读取接口取，检查实际结构。标明实机、原作关键帧、排版合成、另绘宣发插画各自的出处。凭据留在本机配置。
 
-## 选画面与写上屏字
+## 图文选材与排版
 
-制作推荐帖时必读[图文编排与数字取舍](references/carousel.md)与[电影感视觉编排、路人盲审与多模态自检规范](references/aesthetic-craft.md)；如要制作**「坏结局 → 引导去平台做更好选择/实时改写」**冷启动爆款图文/短视频（支持 1 个或 2 个坏结局），请按[坏结局改写 SOP](references/double-be-sop.md)执行（`sop_mode: "be_rewrite"`，兼容 `"double_be_rewrite"`，支持 `bad_end` 印章卡与 `rewrite_demo` 实时改写卡）；如要制作**全视频模型驱动（Qwen-Audio 3.1 先配音验收 + 首帧锁脸/音频驱动视频生成）的「完整故事 → 关键转折故意选错 → 坏结局 → 结尾弹窗引导 `if_line`」**跨题材通用短片，严格按[全视频故事互动 SOP](references/story-video-sop.md)的 6 步主流程执行（`sop_mode: "story_be_cta"`）。第 3 步盲测与第 4 步用户点头前，不要调用 `media_gen.py`。把理解稿里的动作、信息差或表情落到具体画面。**默认以审美和路人 3 秒看懂为最高优先级，不计成本做到杂志/电影级成图**：
+按[图文编排](references/carousel.md)选封面、排页序，主题、卡片版式和手机缩略图检查见[视觉规范](references/aesthetic-craft.md)。前情用推荐人的话交代，角色直接引语逐字保留。末页的互动选项须能回溯到原作，缺少出处时用剧照收尾。
 
-- **选定审美主题（`theme`）与视觉节奏**：在 `post.json` 指定 `theme`（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）启用 HTML/CSS + Playwright 高质感渲染引擎。整组图文按“P1 电影海报封面 → P2 杂志档案卡 → P3~P5 电影字幕风 / 斜切分屏 / 拍立得或宽银幕剧照 → P6 互动分支选项卡”安排视觉节奏，禁止连续 4 页以上同模板。
-- **封面（`poster_cover`）**挑一个本期确实讲到的悬念或瞬间。**封面禁止放置传统游戏对话框**，用大字标题、10–18 字情绪副标题与冲击力特写抓住点击。先用手机缩略尺寸看焦点和完整标题。
-- **内页（“上导读 + 下原话”）**在 `cinema_scene` / `split_dialogue` 上方用 `context_hook`（10–18 字推荐人口吻）交代前情钩子，下方保留逐字核对的真实剧本台词，或用 `editorial_still` 呈现无字反应、局部特写与拍立得/宽银幕对照。生成底图时给后期排字留位，要求清除无意出现的文字、伪字和数字。已有通用 OpenAI 生图服务见[本机封面 API](references/cover-api.md)；如本机配置了私有 ComfyUI 生图/改图/9:16 有声视频服务（外置 `~/.xhs-vn-post/media.local.json`，不入仓库），优先先跑 `python scripts/media_gen.py doctor` 再按[私有媒体生成指南](references/media-gen.md)执行 `t2i` / `edit` / `video`。
-- **结尾互动（`choice_ending`）**如果原作存在真实分支抉择，末页将其做成毛玻璃互动选项卡片并配提问；无核实选项时使用 `editorial_still` 收尾。
-- **文案**把解释性转场交给推荐人，把有性格的台词留给原角色。数字进标题、画面、正文或话题之前，问删去它会不会让人误解人物的选择。能用情境讲清的精确次数和钟点留在底稿。决定动机的分差、倒计时、作品正式名称和数字原话可按出处保留。选用直接引语时保全原句，改写只用于转述。
-- **正文与话题**点明这是哪部作品、哪段体验，以及为什么值得亲自玩。正文可以补一个图里看不到的缘由。封面承诺要在内页兑现。核对作品名、角色名、分支、剧透和平台署名。
+需要补绘时，先给后期排字留位。封面生成见[本机封面 API](references/cover-api.md)。使用已配置的私有媒体服务时，先用 `scripts/media_gen.py doctor` 检查环境，再按[媒体指南](references/media-gen.md)操作。
 
 ## 合成、双门禁自检与试看
 
@@ -30,24 +34,23 @@ description: 为视觉小说制作小红书、小黑盒图文推荐。从原作�
 
 将 [post.json 示例](examples/post.example.json) 复制到作品目录，替换其中的示意素材和文案。顺序填写 `images`（支持 `card` / `scene` / `image` 任意混排）。在 `art_text` 逐张登记裁切后底图上原有的可辨文字；当面看过确实无字才填空字符串。字段、数字说明及视频衔接见[配置说明](references/config.md)。
 
-使用 Python 3.10+、Pillow、Playwright Chromium 和中文字体。在本技能目录执行。素材、字体、理解稿、正文及配置里的输出路径均相对于作品配置。
+使用 Python 3.10+、Pillow、Playwright Chromium 和中文字体。安装步骤见 [README](README.md)。下面的 PowerShell 示例从作品目录运行，将示意路径替换为实际路径。
 
 ```powershell
-python scripts/compose_screens.py --config "作品目录/post.json"
-python scripts/compose_screens.py --verify "本次包目录"
-python scripts/compose_screens.py --preflight "本次包目录"
+$skillRoot = "本技能根目录的绝对路径"
+$compose = Join-Path $skillRoot "scripts/compose_screens.py"
+python $compose --config (Resolve-Path "./post.json")
+python $compose --verify "本次包目录"
+python $compose --preflight "本次包目录"
 ```
 
-**图文模式**按这个顺序走：页序盲测不通过就改 `context_hook` 或 `post.json`，通过后再合成，然后做 Gate 2，最后交给用户审核发布。
+**图文检查**按[双门禁规范](references/aesthetic-craft.md)执行。Gate 1 只用各页上屏文字盲测，通过后合成。Gate 2 逐页看预览和成图。每道门禁最多自动返工两轮，仍有问题时标出页码、原因和当前校样，交用户裁定。
 
-1. **页序盲测**：用隔离盲测只看即将上屏的文字，不给原剧本和理解稿。让它复述故事、人物关系和卡壳点。读不懂就重写对应页的钩子或分镜，再测一次。
-2. **Gate 2 多模态视觉自检**：每次导出后必须用 `read_file` 打开 `preview.jpg` 与关键成图（`images/01.png`…）逐张审看：检查文字是否遮挡眼睛/人脸、对比度是否清晰、立绘是否自然融入暗角、版式是否有呼吸感与节奏感、有无伪字。只要发现瑕疵，立即修改 `post.json` 构图/裁切/字号参数重导出并复看，直到视觉完美为止。
-
-**全视频模式（`story_be_cta`）**按[全视频故事互动 SOP](references/story-video-sop.md)执行。先理解原作，写 `storyboard.json` 前必读[AI 导演分镜编写规范](references/director-storyboarding.md)，编译 `storyboard.json`，做时间轴盲测并请用户审剧本。通过后进入 Gate A、媒体生成、Gate B、Gate C 和用户审成片。秘塔 H3 可逐镜选用[首帧构图或多图直传](references/media-gen.md#秘塔-minimax-h3-图片与配音参考)。第 3 步盲测与第 4 步用户点头后才调用 `media_gen.py` 生成媒体。
+**全视频模式**按[全视频故事 SOP](references/story-video-sop.md)执行。时间轴盲测和用户审剧本通过后才可生成媒体。秘塔 H3 的首帧和多图输入见[媒体指南](references/media-gen.md#秘塔-minimax-h3-图片与配音参考)。
 
 ## 从审核到发布
 
-1. 校样阶段允许账号待定。准备交接时运行 `--preflight`，先处理它列出的待核数字、遗漏的底图文字、模板、账号或平台署名。脚本只核对登记的内容。实际画面美感、嵌字是否漏抄、话题是否存在及平台编辑器计数仍要检查。
-2. 把**这一版的图片顺序、封面、完整标题、正文、话题、平台和实际目标账号**给用户看。**只有用户明确同意这份完整包后才可发布。** 单纯说图好看、未回复、答复含糊或要求修改，都停在审稿。任何图片、顺序、文案、平台或账号变动后重新出包并重审。
-3. 得到同意后，再对同一包运行 `--preflight`。小红书交给 `xiaohongshu-upload`，核对实际账号，按 manifest 的 images 顺序取图片。上传命令执行即发布。小黑盒交给 `xiaoheihe-article-publish`，正文末尾须有「图文由 if_line 制作」。仅请求看样、改 skill 或做素材时，交付本地结果即完成。
+1. 校样阶段允许账号待定。图文包准备交接时运行 `--preflight`，先处理它列出的待核数字、遗漏的底图文字、模板、账号或平台署名。脚本只核对登记的内容。实际画面美感、嵌字是否漏抄、话题是否存在及平台编辑器计数仍要检查。
+2. 把**这一版的图片顺序或完整成片、封面、完整标题、正文、话题、平台和实际目标账号**给用户看。**只有用户明确同意这份完整包后才可发布。** 单纯说图好看、未回复、答复含糊或要求修改，都停在审稿。任何图片、成片、顺序、文案、平台或账号变动后重新出包并重审。
+3. 得到同意后，图文对同一包再运行 `--preflight`。小红书交给 `xiaohongshu-upload`，核对实际账号，按 manifest 的 images 顺序取图片。上传命令执行即发布。小黑盒交给 `xiaoheihe-article-publish`，正文末尾须有「图文由 if_line 制作」。仅请求看样、改 skill 或做素材时，交付本地结果即完成。
 4. 发布工具返回后，分别记录平台、账号、回执以及是否已确认可见。结果不确定时先查已有回执，不自动重发。平台限制无头访问时避免反复刷新。需要编辑、删除或重发时，按平台现有能力与用户指示处理。
