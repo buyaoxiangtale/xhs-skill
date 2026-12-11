@@ -66,7 +66,7 @@ python scripts/media_gen.py doctor
 
 ## 二、常用命令（`t2i` / `edit` / `video`）
 
-> 所有生成命令均支持可选 `--seed <非负整数>`、`--style-id`、`--shot-id` 和 `--dialogue`。`--style-id` 从 `config/visual_styles.json` 注入画风锁，并拒绝 Prompt 里的跨画风词。成功后在输出文件同一目录追加 `generation_ledger.jsonl`。
+> 所有生成命令均支持可选 `--seed <非负整数>`、`--style-id`、`--shot-id` 和 `--dialogue`。`--style-id` 从 `config/visual_styles.json` 注入画风锁，并拒绝 Prompt 里的跨画风词。角色身份、可见特征和动作归属写进每次提交的 `--prompt` 或提示词文件，写法见[人物与参考图](prompt-craft.md#人物与参考图)。成功后在输出文件同一目录追加 `generation_ledger.jsonl`，可从 `prompt_sent` 核对实发正文。
 
 把 `image.provider` 设为 `openai` 后，`t2i` / `edit` 走 `image.openai`（默认模型 `gpt-image-2.6-sunburst`，草稿模型 `gpt-image-2.6-flare`）。`api_key` 留在外置私有配置或 `${XHS_IMAGE_API_KEY}`，不要写入仓库。`edit` 的 `--ref` 可以重复，按顺序作为 `image[]` 上传。默认 `provider` 仍是 `comfyui`。
 
@@ -97,7 +97,7 @@ python scripts/media_gen.py t2i `
 ```powershell
 python scripts/media_gen.py edit `
   --ref "work/作品名/assets/hero.png" `
-  --prompt "In <ref_image_0>, change her expression to shocked and panicked, slight tearful eyes. Keep the same character, hair, clothing and framing." `
+  --prompt "Mina is the woman with a short black bob and a blue cardigan in <ref_image_0>. Keep Mina's face, clothing and framing. Her eyes widen and fill with tears as she looks to the left." `
   --width 1024 --height 1024 `
   --output "work/作品名/assets/hero_shocked.png"
 ```
@@ -111,7 +111,7 @@ python scripts/media_gen.py edit `
 # 首帧图生视频（非常适合双坏结局 SOP 第 0-8 秒高颜值动态钩子）
 python scripts/media_gen.py video `
   --first-frame "work/作品名/assets/01_hook.png" `
-  --prompt "2D anime visual-novel CG, 9:16. Rain falls outside the emergency room window while the girl turns sharply toward the ringing phone. Ambient: distant thunder and clock ticking." `
+  --prompt "2D anime visual-novel CG, 9:16. Match Mina's short black bob and blue cardigan to the first frame. She stands to the left of the emergency room window and turns sharply toward the ringing phone on the right. Rain falls outside. Ambient: distant thunder and clock ticking." `
   --preset final `
   --output "work/作品名/assets/01_hook.mp4"
 ```
@@ -122,5 +122,5 @@ python scripts/media_gen.py video `
 
 1. **提示词用详细的英文书写**（服务端提示词放大器已关闭，细节描述越具体成片越稳）。
 2. **明确要求无字底图**：文生图/改图封面提示词末尾加上 `no text, no watermark, no speech bubbles, clean composition`，后期统一交给 `compose_screens.py` / `promo-pack` 的思源宋体/鸿蒙黑体排字。
-3. **落盘即做 Gate 2 视觉验收**：生成 PNG/MP4 后，用支持看图的工具查看成图或视频抽帧检查脸、手、道具和伪字；发现瑕疵改英文提示词重新生成，再放进 `post.json` 或 `video-edit.json`。
+3. **落盘即自审**。查看实际 PNG 或视频片段，核对脸、手、道具和伪字。按[视觉自审与返工](visual-review.md)修正失败素材，复看后再放进 `post.json` 或 `video-edit.json`。
 4. **出处合规**：`post.json` 的 `source` 只写 `"宣发补绘（AI 生图）"` 或 `"AI 图生视频开场 CG"`，严禁把任何服务器 IP、用户名、远端路径或密钥写入作品包或 `manifest.json`。

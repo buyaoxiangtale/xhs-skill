@@ -57,7 +57,7 @@
         "folder",
         "phone"
       ],
-      "prompt_video": "图片1参考女人的五官和发型，图片2参考餐厅夜间灯光与陈设。0-1.0s：她坐在桌旁低头盯着桌面亮屏手机，左手收紧压住米白色文件夹边缘；1.0-2.2s：门外脚步声逼近，她指尖一顿，迅速将手机屏幕扣向桌面；2.2-3.4s：她抬眼冷冷看向门口方向，肩膀微绷，呼吸放缓，机位平稳轻推。"
+      "prompt_video": "图片1提供 Evelyn 的脸型和深色长发，图片2提供夜间餐厅的灯光与陈设。Evelyn 穿酒红长裙，坐在画面左侧。0-1.0s：她低头盯着桌面亮屏手机，左手收紧压住米白色文件夹边缘；1.0-2.2s：门外脚步声逼近，她右手指尖一顿，将手机屏幕扣向桌面；2.2-3.4s：她抬眼冷冷看向右侧门口，肩膀微绷，呼吸放缓，机位平稳轻推。"
     },
     {
       "id": "V2",
@@ -78,7 +78,7 @@
         "assets/ref_adrian_face.png",
         "assets/bg_dining_night.png"
       ],
-      "prompt_video": "图片1参考男人的五官与发型，图片2参考餐厅暖灯。胸口以上近景，眼睛与嘴位于画面中上部，右侧留白。0-0.6s：他垂眸俯视桌对面，下颌微抬；0.6-1.2s：利落开口吐字，眼神毫无波澜；1.2-1.6s：闭嘴停顿，眼神定格压迫感。固定机位。"
+      "prompt_video": "图片1提供 Adrian 的五官与黑色短发，图片2提供餐厅暖灯。Adrian 穿深色西装，居右朝左，胸口以上近景，眼睛与嘴位于画面中上部，右侧留白。左前景只见 Evelyn 的深色长发和酒红肩线。0-0.6s：Adrian 垂眸看向 Evelyn，下颌微抬；0.6-1.2s：Adrian 利落开口，Evelyn 静听；1.2-1.6s：Adrian 闭嘴停顿，视线仍落在她身上。固定机位。"
     },
     {
       "id": "V3",
@@ -100,9 +100,9 @@
         "folder",
         "phone"
       ],
-      "prompt_frame": "Use the provided reference for the dining-table surface and directional warm lamp light. Tight over-table detail, with the hand, pen tip and glowing black smartphone placed in the upper-middle third. Keep the lower 25% and right 15% clean and uncluttered. Her hand hovers just above the paper holding a pen, wrist still. The cream folder lies flat beside the phone. No text, no watermark.",
-      "prompt_end_frame": "The pen tip rests at the end of the final stroke and her fingers release the pen slightly, while the cream folder and phone stay fixed in place.",
-      "prompt_video": "图片1锁起手构图。0-1.2s：手腕下沉，笔尖靠近并触碰纸面；1.2-3.0s：手腕发力平稳划完最后一笔，纸面轻微受压；3.0-4.4s：指尖松开笔杆停在图片2的终点位置，旁边亮屏手机屏幕熄灭。固定机位，暖灯方向不变。",
+      "prompt_frame": "Use Image 1 for the dining-table surface and warm lamp light. Only Evelyn's right hand and burgundy cuff enter from the left edge, cropped at the wrist. She holds the pen just above the signature box. Frame her hand, the pen tip and the glowing black smartphone in the upper-middle third. The cream folder lies flat beside the phone. Keep the lower 25% and right 15% clear. No text, no watermark.",
+      "prompt_end_frame": "Keep Evelyn's right hand and burgundy cuff at the left edge as in the first frame, cropped at the wrist. The pen tip rests at the end of the final stroke, her fingers relaxed around it. The cream folder and the dark phone stay in place.",
+      "prompt_video": "图片1固定 Evelyn 酒红袖口和右手从左入画的起手构图，全镜裁至手腕。图片2给出她松笔的终点。0-1.2s：Evelyn 手腕下沉，笔尖靠近并触碰纸面；1.2-3.0s：她平稳划完最后一笔，纸面轻微受压；3.0-4.4s：她的指尖松开笔杆，旁边的手机屏幕熄灭。固定机位，暖灯方向不变。",
       "cuts": [
         {
           "at": 0.0,
@@ -166,7 +166,7 @@
         "folder",
         "phone"
       ],
-      "prompt_video": "图片1参考女人，图片2参考夜间餐厅全景。0-1.4s：右侧男人背影合上米白色文件夹大步离开画面；1.4-2.6s：她垂肩站在桌边未回头，灯光只照亮半侧轮廓；2.6-3.8s：镜头缓缓后拉，空餐桌与熄屏手机留在画面中央。无文字。"
+      "prompt_video": "图片1提供 Evelyn 的五官与深色长发，图片2提供夜间餐厅全景。Evelyn 穿酒红长裙站在左侧桌边。右侧是 Adrian 的黑色短发和深色西装背影。0-1.4s：Adrian 合上米白色文件夹，拿着它大步走出画面；1.4-2.6s：Evelyn 垂肩留在原地，灯光只照亮半侧轮廓；2.6-3.8s：镜头缓缓后拉，空餐桌与熄屏手机留在画面中央。无文字。"
     }
   ]
 }

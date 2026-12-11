@@ -33,6 +33,7 @@ python $promo --workdir . init
 
 ## 成品验收与交付
 
+- 每次生成后自己打开实际图片、成片或 UI 预览。手机尺寸检查构图、文字层级、对比度、遮挡和选中等关键状态。发现底图缺陷就替换或重绘失败素材，排版或动效问题就改对应配置或样式、重新导出。逐轮看新版与相关页面或前后镜，每道视觉检查最多两轮自动返工。仍未通过则提供当前最佳校样和具体问题。如装有主技能，详见其 `references/visual-review.md`。
 - **电影感叠加与主题一致性**：`video-edit.json` 支持顶层 `theme`（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）与单镜 `context_hook`（上导读），优先调用 Playwright HTML/CSS 透明叠加层渲染无硬框电影字幕、宋体宽字距标题与羽化立绘。
 - `be_rewrite` 的阶段、印章、倒带和改写输入框按主技能的 `references/double-be-sop.md` 验收。`story_be_cta` 按 `references/story-video-sop.md` 的顺序先过时间轴盲测、用户审剧本，再配音、预演和生成媒体。
 - 单篇图文统一 3:4，缩到手机宽度检查人物、动作和文字。竖屏底部与右侧给平台控件留空间。先处理画面运镜，字幕和名牌最后绘制；选封面用完整静帧。

@@ -137,7 +137,7 @@ def performance(profile: dict | None, override: str | None = None) -> str:
         description = description.split("——", 1)[1]
     description = re.sub(r"Qwen-Audio-[0-9.]+\s*(?:flash|plus)?\s*", "", description, flags=re.IGNORECASE)
     description = description.strip("。 ，,")
-    emotion = _EMOTION.get(str(profile.get("emotion") or ""), "用中文自然口语表达，语气克制有层次。")
+    emotion = _EMOTION.get(str(profile.get("emotion") or ""), "用中文自然口语表达。")
     spoken = f"{description}。{emotion}" if description else emotion
     return spoken[:120]
 

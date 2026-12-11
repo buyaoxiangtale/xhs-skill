@@ -189,6 +189,30 @@ class CompileStoryboardTests(unittest.TestCase):
         self.assertNotIn("SECRET_PURPOSE_MARK", text)
         self.assertNotIn("SECRET_PROMPT_MARK", text)
 
+    def test_first_blind_packet_stops_before_the_choice_is_revealed(self):
+        story = self.story([_shot(1, "medium", 2.0), _shot(2, "close", 3.0), _shot(3, "detail", 1.8)])
+        setup, decision, ending = story["shots"]
+        setup["on_screen"] = "纸上有一处未签名。"
+        decision["on_screen"] = "她选中第一项，按下了手印。"
+        ending["on_screen"] = "交易已生效。"
+        options = {"prompt": "怎么做？", "options": ["签约", "带走原件"]}
+        segments = [
+            {"seconds": 2.0, "shots": [{}]},
+            {"seconds": 3.0, "shots": [
+                {"at": 0, "subtitle": "再看一眼。"},
+                {"at": 0.2, "choice_overlay": options},
+                {"at": 0.8, "choice_overlay": {**options, "selected": 0, "badge": "误选"}},
+            ]},
+            {"seconds": 1.8, "shots": [{}]},
+        ]
+        preview = cs.render_blind_choice(story, segments)
+        for visible in ("未签名", "再看一眼", "2.6s", "签约", "带走原件"):
+            self.assertIn(visible, preview)
+        for spoiler in ("按下了手印", "误选", "交易已生效"):
+            self.assertNotIn(spoiler, preview)
+        segments[1]["shots"] = [{}]
+        self.assertNotIn("交易已生效", cs.render_blind_choice(story, segments))
+
     def test_speech_pace_rejects_dense_lines_and_lip_sync_dead_air(self):
         self.assertEqual(cs._spoken_char_count("好……这五年的情分，今天两清。"), 11)
         self.assertEqual(cs._spoken_char_count("他的商业死对头叫 Adrian。"), 11)
@@ -511,16 +535,24 @@ class CompileStoryboardTests(unittest.TestCase):
         self.assertIn("视觉节奏摘要：", timeline)
         self.assertIn("前 15s：1 镜", timeline)
 
-        # 4) Tense emotion without negative expression guard prints stderr hint
-        sarcastic = _shot(1, "close", 3.2, "呵，五周年快乐。", lip=True)
-        sarcastic["purpose"] = "主角冷笑讽刺"
-        sarcastic["prompt_video"] = "她抬头看着桌面。"
-        buf = io.StringIO()
-        with contextlib.redirect_stderr(buf):
-            cs.compile_storyboard(self.story([sarcastic]), source=Path("storyboard.json"), hint_prompts=True)
-        self.assertIn("负面表情禁令", buf.getvalue())
+    def test_shot_performance_survives_compilation_without_emotion_boilerplate(self):
+        cases = [
+            ("hook", "detail", "撕开封条触发警报", "双手向两侧扯开封条，红灯亮起。"),
+            ("hook", "medium", "面对威胁故意大笑", "队长仰头大笑，转身领队冲进雨中。"),
+            ("story", "close", "以冷笑表达讽刺", "侦探歪头冷笑，用指尖敲了敲那张地图。"),
+            ("story", "wide", "队员压抑着担心", "守门员神情克制，后退一步，示意队友上前。"),
+        ]
+        for stage, size, purpose, prompt in cases:
+            with self.subTest(purpose=purpose):
+                shot = _shot(1, size, 2.8)
+                shot.update(stage=stage, purpose=purpose, prompt_video=prompt, prop_ids=[])
+                buf = io.StringIO()
+                with contextlib.redirect_stderr(buf):
+                    _, jobs = cs.compile_storyboard(self.story([shot]), source=Path("storyboard.json"), hint_prompts=True)
+                self.assertEqual(jobs["jobs"][0]["video_prompt"], prompt)
+                self.assertNotIn("负面表情禁令", buf.getvalue())
 
-    def test_expressiveness_guardrails_block_fake_cuts_dead_air_static_png_reuse_and_hook_smile(self):
+    def test_expressiveness_guardrails_block_fake_cuts_dead_air_static_png_and_reuse(self):
         # 1) Fake cut (<1.28x micro zoom on same clip) and mid-segment context_hook switch
         fake = _shot(1, "medium", 4.0, "五周年快乐。")
         fake["cuts"] = [
@@ -623,19 +655,7 @@ class CompileStoryboardTests(unittest.TestCase):
         reuse_b["camera"] = [[0.5, 0.4, 1.4], [0.5, 0.4, 1.4]]
         cs.compile_storyboard(self.story([reuse_a, reuse_b]), source=Path("storyboard.json"))
 
-        # 5) Crisis hook without negative expression guard fails; adding guard passes
-        bad_hook = _shot(1, "close", 3.5, "熬了五个通宵的合同……呵，五周年快乐。", lip=True)
-        bad_hook["stage"] = "hook"
-        bad_hook["purpose"] = "五周年收到离婚协议，冷笑按住文件"
-        bad_hook["prompt_frame"] = "She holds the folder on the table."
-        bad_hook["prompt_video"] = "She looks up slowly."
-        with self.assertRaisesRegex(cs.StoryboardError, "负面表情禁令"):
-            cs.compile_storyboard(self.story([bad_hook]), source=Path("storyboard.json"))
-
-        bad_hook["prompt_video"] = "She looks up coldly, no smile, never grin, lips pressed."
-        cs.compile_storyboard(self.story([bad_hook]), source=Path("storyboard.json"))
-
-        # 6) Consecutive last_frame_from locked camera into silent tail >7.5s fails
+        # 5) Consecutive last_frame_from locked camera into silent tail >7.5s fails
         drag_a = _shot(1, "close", 4.2, "我等了一晚，你还是没打过来。")
         drag_b = _shot(2, "medium", 3.6)
         drag_b.pop("prompt_frame")

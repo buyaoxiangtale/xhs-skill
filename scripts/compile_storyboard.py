@@ -63,15 +63,6 @@ _ANNOUNCER_SPEAKER_RE = re.compile(
     r"^(?:旁白|解说|系统|画外音|播音|播音员|narrator|announcer|voiceover)$",
     re.IGNORECASE,
 )
-_TENSE_EMOTION_RE = re.compile(r"冷笑|苦笑|嘲讽|讥讽|自嘲|委屈|崩溃|决裂|绝望|压抑|讽刺")
-_HOOK_CRISIS_RE = re.compile(
-    r"离婚|背叛|逼签|威胁|翻脸|冷笑|苦笑|嘲讽|讥讽|自嘲|委屈|崩溃|决裂|绝望|压抑|讽刺|出局|撕|呵"
-)
-_NEG_EXPR_GUARD_RE = re.compile(
-    r"不露齿|绝不[^。；]{0,8}笑|不大笑|无愉悦|不要笑|严禁[^。；]{0,8}笑|"
-    r"no smile|not smiling|never grin|no grin|lips pressed|cold expression",
-    re.IGNORECASE,
-)
 _CAMERA_REFRAME_ZOOM_DELTA = 0.28
 _CAMERA_REFRAME_SHIFT = 0.14
 _REUSE_TIGHT_ZOOM = 1.35
@@ -672,21 +663,8 @@ def compile_storyboard(
             if not speaker or _ANNOUNCER_SPEAKER_RE.match(speaker):
                 raise StoryboardError(
                     f"{where} 是坏结局（{stage}），禁止使用旁白/播音员或无归属说教；"
-                    "请改用具体角色第一人称极轻收尾，或设为无台词配合环境音与 music_drop 砸章"
+                    "请注明承受后果的角色并使用原作对白，或用无台词动作呈现结果"
                 )
-        frame_prompt_preview = _frame_prompt(shot, "prompt_frame", where)
-        if stage == "hook" and _HOOK_CRISIS_RE.search(f"{purpose} {spoken} {shot.get('context_hook') or ''}"):
-            if not _NEG_EXPR_GUARD_RE.search(f"{frame_prompt_preview}\n{video_prompt}"):
-                raise StoryboardError(
-                    f"{where} 是危机/冲突开场（hook），必须在 prompt_frame 或 prompt_video 写明负面表情禁令"
-                    "（如「绝不露齿大笑、无愉悦笑容」），防止首帧演成甜笑"
-                )
-        elif hint_prompts and _TENSE_EMOTION_RE.search(f"{purpose} {spoken}") and not _NEG_EXPR_GUARD_RE.search(video_prompt):
-            print(
-                f"提示：{shot_id} 含高危压抑/讽刺情绪，建议在 prompt_video 补充负面表情禁令"
-                "（如「绝不露齿大笑、无愉悦笑容」）防演反",
-                file=sys.stderr,
-            )
         if shot.get("lip_sync") is True and subtitle.strip():
             lip_sync += 1
         mouth_visible = shot.get("mouth_visible")
@@ -1097,20 +1075,21 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
     lines = [
         "# 时间轴盲测稿",
         "",
-        "只记录观众按时间能看到的内容。盲测时只发这一份，不要附理解稿、生成提示词或人设说明。",
+        "完整时间轴用于第二轮。先单独发 blind_review_choice.md 并收回原答，再发本稿。理解稿、提示词与人设说明留给编辑。",
         "",
-        "逐条挑刺，六项都要过。任一项不通过，就打回改 storyboard.json。",
+        "逐条检查六项。注明具体镜号；区分影响理解、错选和代价的阻断问题与措辞、画面细节的提醒。",
         "1. 人物认领：每个人为什么在这里。只出现在选项按钮里的名字不算介绍。",
-        "2. 突发设定拦截：身份、继承权、旧仇有没有突然蹦出来，而且这句自己也没把因果说完。",
+        "2. 突发设定拦截：理解抉择或后果所需的关键信息，有没有到结局才突然出现？",
         "3. 因果咬合：结尾人物凭什么接得上前面的选择。只报名字、不给动机，不算埋上。",
-        "4. 去说明书腔：有没有「他的××叫某某」这种给观众上课的台词。",
+        "4. 去说明书腔：角色是在当前场景中对人说话，还是在向观众念设定？",
         "5. 语速时长匹配：用每段秒数对字幕字数，字少会不会说完发呆，字多会不会念不完。口型镜还要能看清脸和嘴。",
-        "6. 节奏与视觉冲突：前 3 秒画面是否立刻交代冲突而非寒暄微笑；无对白静默是否 ≤ 25%；是否存在同机位连拖超过 7 秒。",
+        "6. 节奏与视觉冲突：前 3 秒能否看清引发变化的事件？角色反应是否符合当时所知与所求？无对白静默是否 ≤ 25%；是否存在同机位连拖超过 7 秒。",
         "",
-        "三问因果自测（看完全文后用一句话作答，任一答不上来即阻断）：",
-        "- Q1：谁想要什么、眼前卡在什么死局？",
-        "- Q2：关键抉择选错后，是哪一个具体道具或动作直接引发了翻车？",
-        "- Q3：坏结局停住时，观众有没有一眼看清为什么憋屈、以及换另一条路能怎么翻盘？",
+        "三问因果自测（逐题引镜号，区分上屏事实和猜测）：",
+        "- Q1：沿用第一轮原答。你当时想劝主角怎么做，依据是什么？主角为什么会赌另一项？",
+        "- Q2：这个选择怎样改变了主角最在意的事？举出选前、选后各一幕，说明已经发生的具体代价。",
+        "- Q3：遮住印章和引导卡，你想回到哪一刻改哪个动作，想挽回什么？可以回答不想重选并说明原因。",
+        "若危险仅在事后揭晓、决定性的损失只靠标签或猜测、引导卡与这次损失无关，记为阻断。编译成功只说明稿件可供评审。",
         "",
     ]
     total_sec_bt = 0.0
@@ -1152,6 +1131,12 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
         f"｜无对白静默 {silent_sec_bt:.1f}s（{silent_pct_bt}%）｜正脸口型 {lip_total_bt} 镜（前 15s：{lip_early_bt} 镜）｜BE 视角：{be_desc_bt}",
         "",
     ]
+    for _, block in _viewer_shot_blocks(shots, segments):
+        lines.extend(block)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _viewer_shot_blocks(shots, segments):
     cursor = 0.0
     visible_keys = ("context_hook", "subtitle", "choice_overlay", "stamp", "cta_card")
     for index, shot in enumerate(shots, 1):
@@ -1165,7 +1150,7 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
         on_screen = shot.get("on_screen")
         if not isinstance(on_screen, str) or not on_screen.strip():
             on_screen = "（本镜未写 on_screen，盲测无法知道画面里是谁）"
-        lines.append(f"## {start:.1f}–{end:.1f}s　{shot_id}")
+        lines = [f"## {start:.1f}–{end:.1f}s　{shot_id}"]
         lines.append(f"- 画面：{on_screen.strip()}")
         cuts = shot.get("cuts") if isinstance(shot.get("cuts"), list) else []
         if cuts:
@@ -1188,7 +1173,29 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
             for item in _viewer_lines(shot):
                 lines.append(f"- {item}")
         lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
+        yield start, lines
+
+
+def render_blind_choice(data: dict, segments: list[dict]) -> str:
+    """End at the first displayed choice. Its shot description may reveal the outcome."""
+    lines = ["# 抉择前盲测稿", "", "此刻你会劝主角怎么做？哪一幕让你这么想？另一项对主角有什么吸引力？请先回复，再看后文。", ""]
+    for (start, block), segment in zip(_viewer_shot_blocks(data["shots"], segments), segments):
+        earlier_cuts = []
+        for cut in segment["shots"]:
+            moment = start + cut.get("at", 0.0) * segment["seconds"]
+            choice = cut.get("choice_overlay")
+            if isinstance(choice, dict) and choice.get("options"):
+                lines.extend(earlier_cuts)
+                visible = {key: choice[key] for key in ("prompt", "options") if key in choice}
+                lines.append(f"## {moment:.1f}s　抉择")
+                lines.extend(_viewer_lines({"choice_overlay": visible}))
+                if choice.get("selected") is not None:
+                    lines.append("审稿提示：成片首次亮出选项时已经选中，观众没有独立作答的阅读窗。")
+                return "\n".join(lines).rstrip() + "\n"
+            earlier_cuts.extend(f"- {moment:.1f}s {item}" for item in _viewer_lines(cut))
+        lines.extend(block)
+    # An incomplete storyboard should never expose its ending as a first-round packet.
+    return "本稿没有上屏的互动选项，无法进行抉择前盲测。\n"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1213,10 +1220,13 @@ def main(argv: list[str] | None = None) -> int:
     (outdir / "media_jobs.json").write_text(json.dumps(jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     timeline = outdir / "blind_review_timeline.md"
     timeline.write_text(render_blind_timeline(data, edit["segments"]), encoding="utf-8")
+    preview = outdir / "blind_review_choice.md"
+    preview.write_text(render_blind_choice(data, edit["segments"]), encoding="utf-8")
     print(json.dumps({
         "video_edit": str(outdir / "video-edit.json"),
         "media_jobs": str(outdir / "media_jobs.json"),
         "blind_review": str(timeline),
+        "blind_choice": str(preview),
         "shots": len(jobs["jobs"]),
     }, ensure_ascii=False))
     return 0

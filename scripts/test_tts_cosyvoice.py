@@ -180,6 +180,10 @@ class TtsCosyVoiceTests(unittest.TestCase):
 
 
 
+    def test_unspecified_emotion_leaves_the_performance_open(self):
+        self.assertEqual(tts.performance({"description": "清亮的嗓音"}), "清亮的嗓音。用中文自然口语表达。")
+        self.assertEqual(tts.performance({}, "强忍着笑念完。"), "强忍着笑念完。")
+
     def test_gender_lock_per_shot_instruction_and_no_pitch(self):
         wav = _wav_bytes()
         seen = []

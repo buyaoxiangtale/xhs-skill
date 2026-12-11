@@ -1,12 +1,16 @@
-# 全视频分镜的出图与首尾帧
+# 画面提示词与分镜首尾帧
+
+## 人物与参考图
+
+每次生成都是一次独立请求。用原作姓名或跨镜一致的角色称呼，把角色和本镜可见的发型、衣着或配饰写在一起，再交代站位、视线、表情和动作。只写构图里看得见的特征。出镜的听者、背景人物和画外音的说话人分别核对；画外音的说话人留在画外时，只描述镜内人的反应。
+
+有参考图时，在正文按实际输入编号说明每张图提供的内容。例如「图 1 提供 Evelyn 的长卷发和酒红礼服，图 2 提供 Nathan 的黑色短发和深色西装，图 3 提供餐桌与暖灯的位置」。手部特写则写「左边是 Evelyn 的酒红袖口和压住纸边的左手，右边是 Nathan 扣住文件夹的手和西装袖口。画框上沿截在两人手腕上方」。沿用首帧生成尾帧或视频时，用本次传入的首帧定位人物，重新说明谁保持姿势、谁改变了什么。重绘或重抽时保留这些人物信息。
 
 ## 先决定视频的输入
 
 - **先过首帧。** 签字、取下戒指、推文件等精准手物交互，严格构图或双人站位，以及无对白或画外音镜头的首尾帧锁定，都要先验收一张明确的起手画面。通常用 `prompt_frame` 和 `refs` 出图。要沿用上一镜尾帧作为起点时，写 `last_frame_from` 并省略 `prompt_frame`。两者一起写时，上一镜尾帧参与生图，得到一张新的起始构图。
-- **关键道具防白纸与防空图标。**
-  - **协议/合同纸面**：在 `prompt_frame` 与 `props` 写明「印有深灰页眉横条、双栏密集条款灰色排版线（小字自然失焦防伪字）、底部两格虚线签字栏与红色印章轮廓」，绝不留纯白空白页。
-  - **可读联系人的手机屏**：视频模型很难稳定写出可读姓名或清晰通话 UI；需要观众看清「拨给 Adrian / 未拨出通话界面」时，先用脚本或排版工具把清晰联系人界面的手机画面合成进静态首帧图（再用 `end_frame` / `prompt_frame` 锁首帧进 I2V 演「指尖悬停 → 撤回手指 / 熄屏」）。
-- **9:16 情绪高潮与反派压迫取景。** 竖屏小屏观看下，**BE 痛感与反派挑衅优先使用胸口以上近景或半身中近景**（配合光影掠过脸庞或眼眶泛红微表情），慎用长达 3 秒以上的远景全身站桩——远景在手机端人脸过小，且长时全身静态镜头极易诱发 AI 莫名摊手、地面水纹等肢体穿帮。
+- **关键道具要可读。** 在 `prompt_frame` 与 `props` 写清观众要辨认的特征和状态。若某个名字、数字或界面状态承载剧情，预先合成实际需要读到的内容，按成片裁切验收。
+- **按情绪的可见来源取景。** 小屏上需要读脸就用近景；转折由距离、群体行动或道具变化表现时，给这些信息留出画面。按[本镜意图](director-storyboarding.md#四按本镜意图写表演)决定角色是否流露或掩饰情绪。
 - **适合秘塔多图直传。** 单人情绪反应、胸口以上能看清眼睛和嘴的口型镜，以及构图简单且无精准交互的镜头，可只写 `video_refs`。按需要选正脸、同场服装和空镜，另有关键构图参考时再加一张，通常总共 2–4 张。带 WAV 的口型镜会按参考重构画面，严格续接或锁终点的镜头用 `lip_sync: false`，原声在剪辑时加入。
 - 以 9:16 成片裁切为准验收。眼睛、视线落点和手物交互放在画面中上部，底部 25% 与右侧 15% 留给字幕和平台控件。采用 2:3 或其他比例出图时，先用实际的 9:16 裁切验焦点和留白。
 
@@ -17,7 +21,7 @@
 按画风、年龄与体型、发型与五官、服装从衣领到鞋的材质和轮廓、正面站姿、平光和背景填写。
 
 ```text
-[Visual style], [age and build, facial features, hairstyle and fixed accessories],
+[Character name], [visual style], [age and build, facial features, hairstyle and fixed accessories],
 [full outfit silhouette, materials and shoes]. Front-facing neutral standing pose,
 empty hands, full body visible from head to toe. Even studio lighting, plain
 light-gray background, sharp throughout, no depth blur, no text.
@@ -28,8 +32,8 @@ light-gray background, sharp throughout, no depth blur, no text.
 只传全身锚点。用正面胸像确认五官比例、瞳色、耳饰和衣领，保留中性微表情与自然闭嘴。哭、怒和大笑放到各自的情节镜头。
 
 ```text
-Head-and-shoulders portrait. Neutral calm expression, mouth closed,
-same facial proportions, eyes, hair, earrings and collar as [reference].
+Head-and-shoulders portrait of [character name]. Use the full-body reference for
+[recognizable facial features, hairstyle and collar]. Neutral expression, mouth closed.
 Even soft light, plain light-gray background, no text.
 ```
 
@@ -49,10 +53,11 @@ Empty room, no people, a clean dark lower third, no text.
 按六段写同一张静止画面，依次明确参考职责、景别和留白、动作起手姿态、视线与微表情、道具静止位置、光影与无字。
 
 ```text
-[Reference 1 defines face and costume; reference 2 defines the room and light].
-[Camera angle, framing and positions]. Eyes and key action placed in the upper-middle
+Image 1 defines Evelyn's long dark hair and burgundy dress. Image 2 defines the
+dining room and table lamp. Evelyn sits on the left, facing right. Frame her
+from the waist up at table height. Eyes and key action placed in the upper-middle
 third; lower 25% and right 15% kept clean and uncluttered for subtitles and UI.
-Her hand hovers just above the paper holding a pen. She looks down, mouth closed.
+Evelyn holds a pen just above the paper. She looks down, mouth closed.
 The page lies flat inside a cream folder, aligned with the table edge.
 Keep the light direction, shadow and color temperature from the room reference.
 No text, no watermark, no speech bubbles.
@@ -67,7 +72,8 @@ No text, no watermark, no speech bubbles.
 ```text
 Keep the exact camera angle, lens framing, background furniture, lighting,
 hair and outfit as [reference]. Only update the end-of-action state:
-[hand and prop positions], [final expression]. No camera shift, no new objects, no text.
+[character name, visible identifying detail, final hand and prop positions,
+final expression if visible]. No camera shift, no new objects, no text.
 ```
 
 `prompt_end_frame` 只填方括号里的终点描述，批跑会自动加上固定约束，用本镜首帧作为唯一参考生成 `frame_XX_end.png`。`end_frame` 用于填写已经完成同样验收的终点图路径。用 `run-jobs --shot V5 --through first-frame` 验起手图，再用 `--through end-frame` 出终点图并逐项对比。尾帧需要重抽时，用 `--through end-frame --overwrite` 复用现有首帧。两张图通过后运行不带 `--through` 的命令提交视频。

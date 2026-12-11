@@ -229,6 +229,16 @@ class MetasoH3Tests(unittest.TestCase):
             self.assertIn("<d>[Chinese] 签字。</d>", p6)
             self.assertIn("Evelyn", p6)
             self.assertIn("lips remain closed", p6)
+            for direction in ("队友转身奔向球门。", "The teammate turns and sprints for the goal."):
+                _, prompt = mh.build_request(
+                    direction, first, audio, None, resolution="480p", seconds=4, ratio="9:16",
+                    lip_sync=True, dialogue="Go!", speaker="Coach", silent_on_screen=["Runner"],
+                )
+                self.assertIn(direction, prompt)
+                self.assertIn("Runner", prompt)
+                self.assertIn("lips remain closed", prompt)
+                self.assertNotIn("仅做眼神与微表情", prompt)
+                self.assertNotIn("react only with eyes", prompt)
 
 
 if __name__ == "__main__":

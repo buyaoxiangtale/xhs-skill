@@ -134,7 +134,7 @@ def _format_h3_prompt(
                 subj_parts.append("严格按提示词中图片1起顺序锁定各角色五官、服装与场景光影。")
             if silent:
                 names = "、".join(silent)
-                subj_parts.append(f"出镜但不说话的角色（{names}）全程闭嘴（lips remain closed），仅做眼神与微表情反应。")
+                subj_parts.append(f"出镜但不说话的角色（{names}）全程闭嘴（lips remain closed），按本镜描述行动。")
 
             summary_parts = []
             if has_audio:
@@ -158,7 +158,7 @@ def _format_h3_prompt(
             detail_parts.append(body)
 
             soundscape = (
-                "清晰呈现音频1原声与微弱室内环境底噪，匹配动作产生自然衣料或道具接触声。"
+                "清晰呈现音频1原声，环境声与动作声匹配本镜场景。"
                 if has_audio else "微弱自然环境底噪与细微动作接触声，无任何说话人声。"
             )
             return "\n".join([
@@ -181,7 +181,7 @@ def _format_h3_prompt(
             subj_parts.append("Follow <Picture 1> and subsequent references strictly for identity, outfit, and setting.")
         if silent:
             subj_parts.append(
-                f"Silent on-screen characters ({', '.join(silent)}) keep lips remain closed and react only with eyes and posture."
+                f"Silent on-screen characters ({', '.join(silent)}): lips remain closed; follow the actions described for this shot."
             )
 
         summary_parts = []
@@ -206,8 +206,8 @@ def _format_h3_prompt(
         detail_parts.append(body)
 
         soundscape = (
-            "Preserve <Audio 1> cleanly with subtle room tone and natural foley matching physical contact."
-            if has_audio else "Subtle ambient room tone and natural foley matching physical contact; no speech."
+            "Preserve <Audio 1> cleanly with ambience and foley matching the scene."
+            if has_audio else "Scene-appropriate ambience and natural foley; no speech."
         )
         return "\n".join([
             f"subject_definitions: {' '.join(subj_parts)}",
@@ -229,7 +229,7 @@ def _format_h3_prompt(
     silent_note = f" ({', '.join(silent)}: lips remain closed.)" if silent else ""
     return "\n".join([
         f"integrated_multimodal_description: {body}{silent_note}",
-        "overall_soundscape: Subtle ambient room tone and natural foley; no spoken dialogue.",
+        "overall_soundscape: Scene-appropriate ambience and natural foley; no spoken dialogue.",
         "non_diegetic_music: N/A",
     ])
 

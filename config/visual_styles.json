@@ -1,7 +1,7 @@
 {
   "kr_manhwa_luxury": {
     "label": "韩漫高定",
-    "positive_lock": "high-budget theatrical Korean manhwa key visual, clean uniform ink line weight, luminous cel shading with dramatic rim lighting, layered foreground depth and atmospheric color contrast, cinematic framing, fashion illustration, same line density and color script in every shot, vertical 9:16",
+    "positive_lock": "theatrical 2D Korean manhwa, clean ink lines, luminous cel shading, tailored couture with distinct fabric folds, layered depth and atmospheric color contrast, consistent line density and color palette, vertical 9:16",
     "negative_lock": "photorealistic, DSLR, porcelain skin, 3D render, Unreal Engine, oil painting, chibi, flat lighting, mixed media, watermark, text",
     "video_prefix": "single continuous theatrical 2D manhwa shot, dramatic rim lighting, layered depth, consistent line weight, no style morph, ",
     "video_prefix_zh": "竖屏电影级韩漫二维连续单镜，保持墨线粗细、戏剧侧逆光、分层景深与高定服装质感，画风不变，画面无字。\n",
