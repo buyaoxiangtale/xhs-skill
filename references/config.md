@@ -1,6 +1,22 @@
-# post.json 配置与迁移
+# 短剧分镜与 post.json 配置
 
 只读取本地 UTF-8 JSON 和本地素材，不下载文件、不访问账号、不执行发布。Python 3.10+，依赖 Pillow（支持 `Image.Resampling` 的版本）；启用 HTML/CSS 高质感渲染时使用本机 Playwright Chromium。
+
+## 短剧首页与成片
+
+用户只给剧本时，由助手按[首页与短剧](episode.md)写 `storyboard.json`。完整例子见[双人赛](../examples/storyboard.choice.example.json)。新短剧直接在分镜顶层填 `episode`，同目录运行编译与打包。旧分镜可继续单独编译。单纯图文、配套推荐片和通用素材包保持原有输入。
+
+| 字段 | 用途 |
+| --- | --- |
+| `sop_mode` | 线性剧本填 `story_cta`，按 `hook → story → cta` 编排，完整演出行动、结果和反应。互动错选填 `story_be_cta`，在结果前展示和选中真实选项，损失之后再出引导卡。 |
+| `episode.work_title`、`episode.title` | 作品名与本集发布标题分开写。标题点明这集的事件。小红书本地上限 20 字。 |
+| `episode.cover` | 必填 `title`、`subtitle` 和 `shot`。主标题排一至两行，副标题一行。镜号指向抉择或揭底前的具体场面。默认从该镜采用段中点抽无字幕画面，`at` 可填 [0, 1) 内的时间比例，按分刀、入点和倍速换算。 |
+| `episode.cover.path` | 可选，指定另备的无字底图，如 `assets/poster.png`。保留 `shot` 核对出处，去掉 `at`。使用分镜目录内的相对路径。竖版居中裁切到 1080×1920，另出居中 3:4 缩略图。 |
+| `episode.setup`、`episode.stakes`、`episode.question` | 每项一段。依次写清关系与突发事件、目标与阻力、具体悬念。正文按原样分段，末行追加片尾按钮文案。 |
+| `episode.platform`、`episode.account`、`episode.tags` | 选填。每包对应一个平台，默认 `xhs`，另可选 `douyin`、`bilibili`。账号可暂缺，话题名用字符串数组。精确数字的原文和出处按下文登记到分镜顶层 `number_notes`。 |
+| 末镜的 `cta_card` | 最后一刀必须能看到卡片。有分刀时填在 `cuts` 最后一项，否则填在镜头上。写具体的 `title`、带 `if_line` 和动作的 `button`，可选 `brand`、`subtitle`、`prompt`。只承诺已核实的体验。 |
+
+编译输出带本集文案和封面选时的 `video-edit.json`、纯文字 `blind_review_home.md` 和原有分镜材料。只改分镜源文件。打包时以 `storyboard.json` 的 `episode` 优先于旧 `post.json` 或 `pack.json`。编译稿不匹配需重新编译。封面镜头或底图就绪后，`promo_pack.py --workdir "作品目录" cover` 单独预览到 `out/home/`。素材齐全后用 `run` 执行 plan、video、copy 和完整 check。输出目录包含 `covers/cover_1.png`、`covers/home.jpg`、带图首页盲测稿、`video/promo.mp4`、分镜、文案和发布单。机检核对文件和版本，理解程度、片尾承诺和发布授权分别人工确认。
 
 ## 分镜表演与预演
 

@@ -1,6 +1,6 @@
 ---
 name: promo-pack
-description: 将已选定的插画、游戏截图、镜头或录音整理为本地多平台宣传包。用于素材已定后的封面排版、按剪辑稿出片、平台文案和成品机检。
+description: 将短剧分镜和素材制作成含封面、标题、简介、成片及 if_line 引导的本地审核包。也支持插画、游戏截图、镜头或录音的多平台打包、剪辑和机检。
 ---
 
 # 已选素材的制作与打包
@@ -8,6 +8,13 @@ description: 将已选定的插画、游戏截图、镜头或录音整理为本�
 已有素材清单或 `pack.json` 时直接走下方「通用素材包」。从原作开始的任务先读 `xhs-vn-post` 的根入口，由它确定模式和原作出处，然后在这里制作。图文与视频联做时共用《作品理解稿.md》和 `post.json`。
 
 本页的 `scripts/` 和 `references/` 相对于本技能目录。需读取共享 SOP 时，先定位 `xhs-vn-post` 的实际根目录（完整仓库内为 `promo-pack` 实体目录的父目录，分开安装时可用 `XHS_VN_SKILL_DIR` 指定），再打开其 `references/` 下的文件。
+
+## 短剧包
+
+如果用户只给剧本，先按主技能 `references/episode.md` 选戏、编写带 `episode` 的分镜并走审稿与媒体制作。已有此类分镜时直接读取它和同目录同版 `video-edit.json`。沿用同一份编译稿做标题、简介、封面和 if_line 引导。无需为视频另写图文稿或运行 init。
+
+1. 首个封面镜头或专用底图可用时跑 `python scripts/promo_pack.py --workdir "作品目录" cover`，看 `out/home/blind_review_home.md` 与实际手机缩略图。确认封面加标题讲清这集发生的事，简介补足动机与代价。
+2. 素材齐全后跑 `python scripts/promo_pack.py --workdir "作品目录" run`，依次完成 plan、video、copy、check。每次更新剧本或文案都回到分镜源文件，重编译再出包。按主技能的 `references/story-video-sop.md` 复核片尾和完整包。只用 `check --video-only` 的结果仅供内部审片。
 
 ## 通用素材包
 
@@ -29,7 +36,7 @@ python $promo --workdir . init
 
 按[剪辑与表演](references/directing.md)在作品目录写 `video-edit.json`，一句旁白可跨多个景别。按动作和原声决定停顿与切点。普通推荐片若超出时长，缩短推荐人的介绍词或另选完整原句。
 
-用 `python $promo --workdir . run` 依次执行 plan、images、video、copy、check。完整包包含图文审核包、竖屏成片、静态封面、从成片截取的分镜表和所选平台文案。只做图文可用 `images`。只做全视频用 `plan`、`video`、`check --video-only`。
+用 `python $promo --workdir . run` 依次执行 plan、images、video、copy、check。完整包包含图文审核包、竖屏成片、静态封面、从成片截取的分镜表和所选平台文案。只做图文可用 `images`。
 
 ## 成品验收与交付
 
@@ -39,4 +46,4 @@ python $promo --workdir . init
 - 图文推荐执行主技能 `references/aesthetic-craft.md` 的双门禁。剪片后看有声版与静音版，打开 `storyboard.jpg` 和 `covers/cover_1.png` 核对人脸、字幕、听感及节奏。普通剧情推荐片可再请陌生观众复述动机、变化和结果；全视频的时间轴盲测在生图前完成。
 - 作品推荐的图文包按主技能的 `--preflight` 交接，字幕和镜内题字与同稿的 `number_notes` 对照。
 - 交付实际使用的封面、图序或视频、标题、正文、话题、目标账号及审核单。账号待定时标记待核对。**发布前须用户看过完整版本并明确同意，任何修改后重新审核。此 skill 只生成本地文件。**
-- 话题池仍须在平台确认。视频落版保留作品名与品牌，链接按平台约定放正文。凭据来自环境变量或私有配置，不写入发布包。
+- 话题池仍须在平台确认。短剧片尾回扣人物行动，说明在 if_line 能做什么；普通推荐片落版保留作品名与品牌。链接按平台约定放正文。凭据来自环境变量或私有配置，不写入发布包。

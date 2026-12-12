@@ -7,6 +7,7 @@
   doctor        环境体检（Pillow/ffmpeg/字体/配置）
   init          初始化工作目录（pack.json 模板）
   plan          生成 shots.json 镜头清单草稿
+  cover         单独预览短剧封面与首页文案
   images        渲染各平台画布图 + preview.jpg
   video         合成竖版/横版 mp4 + 候选封面 + storyboard
   copy          四平台文案（默认模板；--llm 用大模型，先确认配额）
@@ -36,6 +37,7 @@ from render import (blur_fill_cover, compose_screen, find_font, get_font,  # noq
                     load_cover, load_profiles, make_card, make_preview)
 from copywriter import build_copy  # noqa: E402
 from story_input import read_pack
+from episode_cover import home_files, save_home
 import motion  # noqa: E402
 import sfx  # noqa: E402
 
@@ -71,7 +73,8 @@ def load_configs():
 
 def workdir_out(workdir: Path, pack: dict) -> Path:
     suffix = "-" + pack["story_digest"][:10] if pack.get("story_digest") else ""
-    out = workdir / f"{pack.get('project', 'pack')}_{date.today():%Y%m%d}{suffix}"
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", pack.get("project", "pack"))
+    out = workdir / f"{name}_{date.today():%Y%m%d}{suffix}"
     out.mkdir(parents=True, exist_ok=True)
     return out
 
@@ -215,6 +218,17 @@ def cmd_plan(args) -> int:
 
 # ---------------------------------------------------------------- images
 
+def cmd_cover(args) -> int:
+    wd = Path(args.workdir).resolve()
+    pack = read_pack(wd, include_edit=False)
+    if not pack.get("episode"):
+        raise ValueError("cover 需要带 episode 的 storyboard.json 和同版编译稿")
+    out = wd / "out" / "home"
+    save_home(wd, pack["episode"], font_path(load_configs()[0]), out)
+    say(f"[cover] 本地首页预览 → {out/'blind_review_home.md'}")
+    return 0
+
+
 def pack_cover(pack, width, height):
     source = pack["cover"]
     if pack.get("cover_layout"):
@@ -329,7 +343,7 @@ def _shot_base(shot, prof, fp, style, tag: str = "") -> "object":
 
 
 def video_seconds_limit(vcfg, sop_mode):
-    return 75 if sop_mode == "story_be_cta" else float(vcfg.get("max_seconds", 60))
+    return 75 if sop_mode in {"story_be_cta", "story_cta"} else float(vcfg.get("max_seconds", 60))
 
 
 def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
@@ -340,7 +354,7 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
     sop_mode = pack.get("sop_mode")
     counts = timing(shots, fps, video_seconds_limit(vcfg, sop_mode))
     sop_report = None
-    if sop_mode in {"be_rewrite", "double_be_rewrite", "story_be_cta"}:
+    if sop_mode in {"be_rewrite", "double_be_rewrite", "story_be_cta", "story_cta"}:
         sop_report = validate_double_be_sop(shots, counts, fps, sop_mode=sop_mode)
         if not sop_report["ok"]:
             raise ValueError(f"{sop_mode} SOP 校验未通过：" + "；".join(sop_report["errors"]))
@@ -376,7 +390,13 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
             offset += length
         make_preview(images, str(out / "storyboard.jpg"), thumb_w=270, cols=4)
         if sop_report is not None:
-            if sop_mode == "story_be_cta":
+            if sop_mode == "story_cta":
+                timeline += ["", "## 线性短剧", "",
+                             f"- 本集时长 {sop_report['metrics']['total_seconds']} 秒",
+                             f"- 片尾引导从 {sop_report['metrics']['cta_start_seconds']} 秒开始",
+                             "- [ ] 遮住片尾也能讲清人物的行动、后果和反应；引导接在结果之后。",
+                             *(f"- ⚠️ {warn}" for warn in sop_report["warnings"])]
+            elif sop_mode == "story_be_cta":
                 timeline += [
                     "", "## 全视频故事 → 坏结局 → 平台弹窗 SOP 质检", "",
                     f"- 总时长：{sop_report['metrics']['total_seconds']}s（推荐 45–65s，上限 75s）",
@@ -399,8 +419,7 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
                     "- [ ] 关键转折处 `choice_overlay` 选项字号清晰、故意选错点击反馈明确",
                     "- [ ] 坏结局之前故事因果完整，观众能共情为何憋屈",
                     "- [ ] 结尾 `cta_card` 避开底部 22% 与右侧 15% 平台 UI 遮挡区",
-                    "- [ ] 主页/评论区导流链接已实测可直达同款节点并允许自由改写",
-                    "- [ ] 评论区已备好置顶互动引导评论",
+                    "- [ ] 引导回到本集抉择；若承诺直达、重选或改写，已实测对应入口。",
                 ]
             else:
                 timeline += [
@@ -425,15 +444,16 @@ def render_directed_video(pack, shots, prof, fp, style, vcfg, out, cache):
                     "- [ ] 评论区已备好置顶互动引导评论",
                 ]
         (out / "剪辑时间表.md").write_text("\n".join(timeline) + "\n", "utf-8")
-        cover_dir = out / "covers"
-        cover_dir.mkdir(exist_ok=True)
-        if pack.get("cover"):
-            cover = pack_cover(pack, prof["w"], prof["h"])
-        else:
-            from render import draw_cover
-            original = next((shot for shot in shots if shot.get("scene")), pack["images"][0])
-            cover = draw_cover(_shot_base({**original, "kind": "line"}, prof, fp, style), pack["project"], fp)
-        cover.save(cover_dir / "cover_1.png")
+        if not pack.get("episode"):
+            cover_dir = out / "covers"
+            cover_dir.mkdir(exist_ok=True)
+            if pack.get("cover"):
+                cover = pack_cover(pack, prof["w"], prof["h"])
+            else:
+                from render import draw_cover
+                original = next((shot for shot in shots if shot.get("scene")), pack["images"][0])
+                cover = draw_cover(_shot_base({**original, "kind": "line"}, prof, fp, style), pack["project"], fp)
+            cover.save(cover_dir / "cover_1.png")
         import os
         # Publish the rendered file only after all cuts and previews were generated.
         os.replace(staged, mp4)
@@ -533,7 +553,7 @@ def cmd_animatic(args) -> int:
     prof = profiles[getattr(args, "profile", None) or "vertical_916"]
     fps = int(vcfg.get("fps", 30))
     # Minimal pack shim so animatic can run even before post.json/images are ready.
-    pack = read_pack(wd, images_only=True, include_edit=False) if (wd / "post.json").is_file() else {
+    pack = read_pack(wd, images_only=True, include_edit=False) if (wd / "post.json").is_file() or "episode" in edit_raw else {
         "project": wd.name, "style": "otome", "theme": edit_raw.get("theme", "noir_cinema"),
         "story_digest": "animatic", "images": [], "audio": [],
     }
@@ -596,6 +616,8 @@ def cmd_video(args) -> int:
 
     if pack.get("story_digest") and shots != plan_shots(pack):
         raise ValueError("介绍稿已修改，请重新执行 plan")
+    if pack.get("episode"):
+        save_home(wd, pack["episode"], fp, out)
     if pack.get("edit_segments"):
         return render_directed_video(pack, shots, prof, fp, style, vcfg, out, tmp)
     # 保留原句及反应镜头的完整时长。
@@ -796,6 +818,11 @@ def cmd_video(args) -> int:
 
 # ---------------------------------------------------------------- copy
 
+def episode_invitation(pack):
+    card = pack["edit_segments"][-1]["cuts"][-1]["cta_card"]
+    return " / ".join(card[k] for k in ("brand", "title", "subtitle", "prompt", "button") if card[k])
+
+
 def cmd_copy(args) -> int:
     wd = Path(args.workdir).resolve()
     pack = read_pack(wd)
@@ -837,6 +864,14 @@ def cmd_copy(args) -> int:
            "[打开成片](video/promo.mp4) · [查看封面](covers/cover_1.png) · [查看分镜](storyboard.jpg)", ""]
     if pack.get("edit_segments"):
         pub += ["[查看剪辑时间表](剪辑时间表.md)", ""]
+    if pack.get("episode"):
+        pub += ["[只看首页](blind_review_home.md) · [手机缩略图](covers/home.jpg)", "",
+                "片尾引导　" + episode_invitation(pack), "",
+                "- [ ] 只看封面和标题，能说出谁遇到了什么事。",
+                "- [ ] 展开简介，知道主角想保住什么、难在哪里、想看什么结果。",
+                "- [ ] 成片演出了标题承诺的事，未把其他路线写成这集结局。",
+                "- [ ] 片尾和正文推荐的 if_line 体验与实际入口相符。",
+                "", "本地待审。机检不代表盲审通过或用户授权发布。", ""]
     manifest_file = out / "images_manifest.json"
     if manifest_file.is_file():
         grouped = load_json(manifest_file)
@@ -970,7 +1005,7 @@ def cmd_check(args) -> int:
     video_only = getattr(args, "video_only", False)
     manifest = out / "images_manifest.json"
     made = {}
-    if not video_only:
+    if not video_only and not pack.get("episode"):
         made = load_json(manifest, default={}) if manifest.exists() else {}
         chk("图片清单", bool(made), "缺少图片清单" if not made else "")
     for pname, files in made.items():
@@ -1009,7 +1044,7 @@ def cmd_check(args) -> int:
         d = info.get("duration") or 0
         mode = pack.get("sop_mode")
         limit = video_seconds_limit(defaults["video"], mode)
-        tolerance = 1 / defaults["video"].get("fps", 30) if mode == "story_be_cta" else 1
+        tolerance = 1 / defaults["video"].get("fps", 30) if mode in {"story_be_cta", "story_cta"} else 1
         chk(f"视频时长 ≤{limit:g}s", d <= limit + tolerance,
             f"{d:.1f}s")
         # 自审（满屏率/亮度/动态感/文字可读性）红灯直接拦交付
@@ -1023,12 +1058,12 @@ def cmd_check(args) -> int:
     brand = pack.get("brand") or {}
     # 声画同步：有配音原文的镜头，字幕必须就是配音那句
     shots = load_json(wd / "shots.json", default=[]) if (wd / "shots.json").exists() else []
-    if pack.get("sop_mode") == "story_be_cta":
+    if pack.get("sop_mode") in {"story_be_cta", "story_cta"}:
         issues = ledger_dialogue_issues(wd, shots)
         chk("台词账本 dialogue_sha256", not issues, " / ".join(issues))
     if pack.get("story_digest"):
-        chk("理解稿与分镜版本一致", shots == plan_shots(pack))
-    if pack.get("story_post"):
+        chk("分镜与剪辑计划版本一致", shots == plan_shots(pack))
+    if pack.get("story_post") or pack.get("episode"):
         from copy_review import review_surfaces
         issues = review_surfaces(video_public_text(shots), pack["number_notes"])["issues"]
         chk("视频字幕与镜内题字已核对数字和模板", not issues, " / ".join(issues))
@@ -1046,12 +1081,25 @@ def cmd_check(args) -> int:
         chk("字幕与配音文本一致", not bad,
             f"{len(synced)} 句中 {len(bad)} 句不符"
             + (f"：{(bad[0].get('voice_text') or bad[0].get('purpose') or bad[0].get('caption', ''))[:14]}…" if bad else ""))
+    pub = out / "发布单.md"
+    if pack.get("episode") and not video_only:
+        for name, expected in home_files(wd, pack["episode"], font_path(defaults)).items():
+            file = out / name
+            chk(f"首页同版 {name}", file.is_file() and file.read_bytes() == expected, "核对本集选帧与排字")
+        for name in ("剪辑时间表.md", "storyboard.jpg"):
+            chk(name, (out / name).is_file())
+        sheet = pub.read_text("utf-8").split("## 机检结果", 1)[0] if pub.is_file() else ""
+        account = pack["post"].get("account") or "待用户核对"
+        chk("发布单与本集账号、片尾一致",
+            f"目标账号：{account}\n" in sheet and f"片尾引导　{episode_invitation(pack)}\n" in sheet)
     for pid in [] if video_only else pack.get("platforms", ["xhs"]):
         f = copy_dir / f"{pid}.md"
         if not f.exists():
             chk(f"文案[{pid}]", False, "未生成（跑 copy）")
             continue
         text = f.read_text("utf-8")
+        if pack.get("episode"):
+            chk("发布单包含本集完整文案", text.strip() in sheet)
         draft = re.search(r"来源：template|【(?:开头钩子|中间两三段|结尾互动提问)", text)
         chk(f"文案[{pid}] 已定稿", not draft, "尚含草稿模板" if draft else "")
         m = re.search(r"## 标题（推荐）　(\d+)字\n(.+)", text)
@@ -1077,13 +1125,12 @@ def cmd_check(args) -> int:
     lines = ["## 机检结果（check）", ""]
     for name, ok, detail in results:
         lines.append(f"- {'✅' if ok else '❌'} {name}" + (f"　{detail}" if detail else ""))
-    pub = out / "发布单.md"
     if pub.exists() and not video_only:
         old = pub.read_text("utf-8")
         old = old.split("## 机检结果", 1)[0]
         pub.write_text(old.rstrip() + "\n\n" + "\n".join(lines), "utf-8")
     say("\n".join(lines))
-    success = "✅ 视频机检通过，可交审片" if video_only else "✅ 全绿，可交付"
+    success = "✅ 仅视频机检通过，未验收首页和发布文案" if video_only else "✅ 本地机检通过，待人工审核"
     say("结论：" + (success if passed else "❌ 有红灯，先修再交"))
     return 0 if passed else 1
 
@@ -1379,6 +1426,7 @@ def main() -> int:
     sub.add_parser("doctor")
     p = sub.add_parser("init"); p.add_argument("--force", action="store_true")
     sub.add_parser("plan")
+    sub.add_parser("cover", help="只用选定镜头或底图预览短剧封面和文案")
     p = sub.add_parser("images"); p.add_argument("--profiles", nargs="*")
     p = sub.add_parser("video"); p.add_argument("--profile",
                                                 default="vertical_916")
@@ -1410,7 +1458,7 @@ def main() -> int:
     p.add_argument("--all", action="store_true")
     p.add_argument("--llm", action="store_true")
     args = ap.parse_args()
-    if args.cmd in {"plan", "images", "video", "animatic", "copy", "check", "review", "run"}:
+    if args.cmd in {"plan", "cover", "images", "video", "animatic", "copy", "check", "review", "run"}:
         # Existing pack.json and hand-edited shots.json can both contain relative assets.
         workdir = Path(args.workdir).resolve()
         previous = Path.cwd()
@@ -1430,6 +1478,8 @@ def dispatch(args) -> int:
         return cmd_init(args)
     if args.cmd == "plan":
         return cmd_plan(args)
+    if args.cmd == "cover":
+        return cmd_cover(args)
     if args.cmd == "images":
         return cmd_images(args)
     if args.cmd == "video":
@@ -1451,11 +1501,14 @@ def dispatch(args) -> int:
     if args.cmd == "styles":
         return cmd_styles(args)
     if args.cmd == "run":
-        for step in (cmd_plan, cmd_images):
-            rc = step(args)
+        rc = cmd_plan(args)
+        if rc != 0:
+            return rc
+        pack = read_pack(Path(args.workdir).resolve())
+        if not pack.get("episode"):
+            rc = cmd_images(args)
             if rc != 0:
                 return rc
-        pack = read_pack(Path(args.workdir).resolve())
         if pack.get("audio") or pack.get("story_digest"):
             rc = cmd_video(args)
             if rc != 0:

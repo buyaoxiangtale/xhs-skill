@@ -1,6 +1,8 @@
-# 全视频故事 SOP（`story_be_cta`）
+# 全视频故事 SOP（`story_cta` / `story_be_cta`）
 
-完整演出一次错选及其后果，片尾用 `if_line` 引导观众重选。推荐 45–65 秒，紧凑版 35–45 秒，上限 75 秒。前 3 秒不出现 Logo 和产品名。
+先读[首页与短剧](episode.md)。两种模式都拍到行动的结果和人物的反应，再推荐 if_line。推荐 45–65 秒，紧凑版 35–45 秒，上限 75 秒。前 3 秒不出现 Logo 和产品名。
+
+**线性剧本用 `story_cta`。** 下面涉及错选、印章、重选和选项预演的要求只用于互动版。线性版从理解稿提炼变故、动机、行动和结果。只做首页和独立时间轴两种盲测，不能靠简介或片尾补完故事。在 Gate C 遮住引导卡，检查观众能否说出主角做了什么、谁受到了怎样的影响。结尾回扣一个具体动作，再介绍 if_line 可体验的互动故事。
 
 ## 错选与代价
 
@@ -11,11 +13,11 @@
 
 ## 制作流程
 
-1. **理解稿。** 作者核实上述节点、两条路和代价，讲清主角当时想达成什么。定稿后封存，不给盲审读者看。
+1. **理解稿与首页。** 核实本集范围和人物动机，内部稿不给盲审读者看。先选封面情境、写本集标题和三段简介，确定片尾能兑现的动作。把它们填进[短剧配置](config.md#短剧首页与成片)和最后一刀的 `cta_card`，在同一版分镜中演出首页承诺的事。
 2. **剧本。** 台词、选项、印章、引导卡只写进 `storyboard.json`。下笔前先读[导演分镜规范](director-storyboarding.md)，按下文写稿要求和[编译规则](config.md#分镜表演与预演)检查节奏。每镜写 `on_screen`，只描述观众看见的人及动作，例如「短发男生摔倒，绸带突然绷直」。用 `visible_subjects` 记录真正出镜的主体和外观，用 `visual_focus` 标注视觉重心。跑 `compile_storyboard.py`，编译通过后再往下。
    **先做[创作自审](director-storyboarding.md#创作自审)。** 先改剧本，再逐镜改画面和提示词。编译后打开内部 `direction_review.md`，和 `media_jobs.json`、`video-edit.json` 对照。检查连续局部、顶部导读、实际读选项的时间、动作出点和尾帧，记录为什么改或保留。自动提示只定位风险。把不看对白就能复述的动作链交给下一步。
    **改稿范围。** 第 2–3 步直到用户确认，只改 `storyboard.json` 并重编译。剪辑稿、生成任务、导演复核稿和两份盲测稿会一同更新。保留原作定位与对白，审稿记录放在交付说明里。
-3. **时间轴盲测。** 隔离读者先收 `blind_review_choice.md`，答完再收 `blind_review_timeline.md`。完整稿按时间列出每镜画面、对白、选项、印章和引导卡。向用户审稿时提供完整时间轴和剩余争议。
+3. **两组独立盲测。** 按[首页盲测](episode.md#先写观众会看到的首页)用 `blind_review_home.md` 检查首页。剧情读者不看首页或理解稿。互动版先收 `blind_review_choice.md`，答完再收 `blind_review_timeline.md`。线性版直接核对完整时间轴。记录原答和剩余争议。
    **三问因果自测。** 分两次给同一位读者看。第一轮只给首次抉择之前的画面和对白、当时未选中的选项原文及经核对的 `choice_setup`。该字段只写按钮刚出现时已可见的状态，不许写指向哪一项、判断、后果或作者解释。发送前检查有无泄题。扣下整镜 `on_screen`、选中标记、后文和摘要，记下原答再给完整时间轴。① 此刻想劝主角怎么做？哪一幕已经暴露风险，主角为什么仍可能选另一项？② 这个选择怎样改变了主角最在意的事，哪两幕能证实具体代价？③ 遮住印章和引导卡，你最想改哪一步，想挽回什么？分别注明镜号，把观众的推测与已上屏的事实分开。编辑另据原作核对平台能否承接这个动作。
    **阻断级（必须打回重改）：**
    1. 陌生人无法理解主线冲突或结局。
@@ -25,12 +27,12 @@
    5. 只有看过结局才知道选项危险，或者按当时上屏的信息，所选行动是唯一能达成目标的办法。回到原作找观众有理由劝阻主角的那个节点。
    6. 选后最在意的利害悬空，只凭反派宣判或印章才能说出损失，或片尾引导换了一个与刚才代价无关的问题。退回后果戏或引导卡。读者个人偏爱某条路线本身不构成阻断。
    **提醒级。** 局部措辞、观众能脑补的轻微跳跃、纯文字未表现出的画面细节，记下来随稿交付。阻断问题最多自动返工两轮，每轮改源分镜、重编译并重测。仍有分歧时，随完整时间轴交用户裁定。
-4. **用户审剧本。** 把当前 `blind_review_timeline.md` 给用户看；若还留着争议点或提醒级意见，一并列出。用户未明确点头前，禁止调用 `media_gen.py` 出任何定妆、首帧或视频。点头前的微调仍只改 `storyboard.json` 再编译。
+4. **用户审剧本。** 同时提供本集首页文案、封面构图、完整时间轴和剩余争议。沿用已给出的定稿授权；未经确认的剧本不调用 `media_gen.py` 生成定妆、首帧或视频。微调只改 `storyboard.json` 再编译。
 5. **配音、重编译，再过门禁生成。** 用户点头后分两段做。估算秒数不能拿去生视频。
    **5a（配音与重编译）。** 先跑 `tts_cosyvoice.py`，生成并试听验收所有对白 WAV。某一镜不满意时，用 `--shot V5` 只重配这一镜。全部通过后重新编译，把 `audio`、实测 `seconds` 与 `clip_seconds` 刷进 `media_jobs.json` 和 `video-edit.json`。参考素材已齐时，可同时加 `--check-refs`。
    **5a.5（Animatic 节奏预演，零视频额度损耗）。** 配音重编译后，先复核新版动作秒数，再跑 `promo_pack.py --workdir "作品目录" animatic`。用已有片段、本镜首帧或专用分镜图，配合真实 WAV、字幕和选项卡预演。缺图会显示占位，标记待验镜号。以原速在按钮选中前做一次选择，再看损失和反应能否在盖章前读完。占位只验时长，实际底图和片段到位后重看。按[剪点复核](../promo-pack/references/directing.md#剪点复核)检查。
    **5b（Gate A → 媒体生成）。** 按[出图与首尾帧规范](prompt-craft.md)准备人物和场景参考，素材齐备后用 `--check-refs` 编译。对照本镜实际素材过 Gate A，按镜头类型验收起始图、终点图或多图职责，再跑视频。秘塔分镜试跑用外置秘塔配置和 `--resolution 480p`。随后过 Gate B、Gate C。
-6. **用户审成片。** 交付前完成[视觉自审与返工](visual-review.md)。用户看过完整成片并明确同意后，才进入发布。
+6. **用户审完整包。** 交付前完成[视觉自审与返工](visual-review.md)和[首页复核](episode.md#制作与交付)。用户须明确同意这一版完整素材、平台和实际账号才可发布。
 
 ## 一、单一数据源
 
@@ -43,7 +45,7 @@ python scripts/compile_storyboard.py --input "作品目录/storyboard.json"
 python scripts/compile_storyboard.py --input "作品目录/storyboard.json" --check-refs
 ```
 
-它写出同目录的 `video-edit.json`、`media_jobs.json`、`direction_review.md`、`blind_review_choice.md` 和 `blind_review_timeline.md`。第一份盲测稿截至首次抉择，缺少选项时会指出原因。用户审剧本用完整时间轴，审分镜可附导演复核稿。详见[字段用法](config.md#分镜表演与预演)。只在分镜源文件改稿。
+它写出同目录的 `video-edit.json`、`media_jobs.json`、`direction_review.md`、`blind_review_choice.md` 和 `blind_review_timeline.md`。有 `episode` 时另出 `blind_review_home.md`。抉择稿截至首次抉择，线性版跳过。详见[字段用法](config.md#分镜表演与预演)。只在分镜源文件改稿。
 
 每个镜头的 `refs` 必须是工作目录里的相对图片路径，不能写绝对路径，也不能用 `..` 跳出目录。默认只提示还不存在的参考图。加上 `--check-refs` 时，缺图会让编译失败。上一镜的尾帧 `clip_xx_tail.png` 可以先写进 `refs`，编译时不要求这张图已经落盘。
 
@@ -134,12 +136,13 @@ python scripts/audit_audio.py --wav "作品目录/静音镜.wav" --expect silent
 
 **Gate C。** 在实际成片里从选中一直看到印章前。遮住结局字样，指出第一次能看懂具体代价的画面，并看清角色的反应；恢复声音与 UI，检查印章或片尾新人物有没有抢在后果之前。若剧本写了而成片没演出，调整剪点或返工对应镜头。若剧本本身没交代后果，退回审剧本。片尾按钮应接回原作可达的同一抉择或改写入口。
 
-若使用图文稿衔接剪辑，确认同目录的 `post.json` 有 `editorial_brief` 和可用的场景页，`promo-pack` 才会载入 `video-edit.json`。每次重编译或替换片段后重新生成剪辑计划、导出并验收。
+## 六、从封面到整包
+
+首次有指定底图或封面镜头时先跑 `cover`。其余素材齐备后跑 `run`。新短剧直接用带 `episode` 的分镜和编译稿，无需维护图文稿。每次改稿后重编译，修改素材或文案后重新出包复核。
 
 ```powershell
-python promo-pack/scripts/promo_pack.py --workdir "作品目录" plan
-python promo-pack/scripts/promo_pack.py --workdir "作品目录" video
-python promo-pack/scripts/promo_pack.py --workdir "作品目录" check --video-only
+python promo-pack/scripts/promo_pack.py --workdir "作品目录" cover
+python promo-pack/scripts/promo_pack.py --workdir "作品目录" run
 ```
 
-`review` 按 `theme` 定亮度线，主体中部区域用同一条线。机检核对独立配音的原文与各刀字幕，并用 `dialogue_sha256` 核对采用模型原声的镜头。实际播放检查听感、逐字口型和各个 UI 状态。若底图通过但字幕、选项或引导卡效果不佳，修剪辑配置或叠加层后重新导出，复看相关时间点。视频与图文发布包各按各自交付范围验收。
+`run` 包含完整 `check`。`check --video-only` 仅供内部审片，不能用作短剧整包验收。旧的图文配套剪辑可沿用带 `editorial_brief` 和场景页的 `post.json`。机检核对首页、文案、视频指标、独立配音原文和字幕，原声镜头核对 `dialogue_sha256`。实际播放复核听感、口型、选项和引导卡；返工后重新出包。

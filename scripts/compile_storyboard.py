@@ -22,6 +22,7 @@ import media_gen as mg  # noqa: E402
 import metaso_h3 as mh  # noqa: E402
 import story_direction as direction  # noqa: E402
 import tts_cosyvoice as tts  # noqa: E402
+from episode import build_episode, home_review  # noqa: E402
 
 
 class StoryboardError(ValueError):
@@ -353,7 +354,7 @@ def _analyze_segment_cuts(
         at = float(cut.get("at") or 0)
         nxt = float(cuts[index + 1]["at"]) if index + 1 < len(cuts) else 1.0
         cut_dur = max(0.0, (nxt - at) * seconds)
-        if sop_mode == "story_be_cta" and cut.get("image") and not cut.get("video"):
+        if sop_mode in {"story_be_cta", "story_cta"} and cut.get("image") and not cut.get("video"):
             if cut_dur > _MAX_STATIC_IMAGE_CUT_SEC:
                 raise StoryboardError(
                     f"{where} 静态图 {cut['image']} 停留 {cut_dur:.2f}s（上限 1.05s），"
@@ -1096,6 +1097,13 @@ def compile_storyboard(
         edit["comment_seed"] = str(data["comment_seed"]).strip()
     if data.get("music"):
         edit["music"] = data["music"]
+    if "episode" in data:
+        try:
+            edit["episode"] = build_episode(data, edit)
+        except ValueError as exc:
+            raise StoryboardError(str(exc)) from exc
+    elif sop_mode == "story_cta":
+        raise StoryboardError("线性短剧请填写 episode")
     media_jobs = {
         "source": source.name,
         "style_id": style_id,
@@ -1173,6 +1181,10 @@ def render_blind_timeline(data: dict, segments: list[dict] | None = None) -> str
         "若危险仅在事后揭晓、决定性的损失只靠标签或猜测、引导卡与这次损失无关，记为阻断。编译成功只说明稿件可供评审。",
         "",
     ]
+    if data.get("sop_mode") == "story_cta":
+        lines = ["# 时间轴盲测稿", "",
+                 "只看本稿，谁遇到了什么变故？为什么要这样做？用镜号说明人物行动、后果和反应。",
+                 "遮住引导卡，能否说出本集结果？看完引导卡，去 if_line 可以做什么？", ""]
     total_sec_bt = 0.0
     total_cuts_bt = 0
     real_cuts_bt = 0
@@ -1307,7 +1319,13 @@ def main(argv: list[str] | None = None) -> int:
     preview.write_text(render_blind_choice(data, edit["segments"]), encoding="utf-8")
     review = outdir / "direction_review.md"
     review.write_text(direction.render_review(data["shots"], edit["segments"], jobs["jobs"], jobs["provider"]), encoding="utf-8")
+    extra = {}
+    if "episode" in edit:
+        home = outdir / "blind_review_home.md"
+        home.write_text(home_review(edit["episode"]), encoding="utf-8")
+        extra["blind_home"] = str(home)
     print(json.dumps({
+        **extra,
         "video_edit": str(outdir / "video-edit.json"),
         "media_jobs": str(outdir / "media_jobs.json"),
         "blind_review": str(timeline),

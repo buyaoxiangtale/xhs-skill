@@ -136,9 +136,11 @@ def read_edit(path, pack):
     """Resolve local media, preserve exact dialogue and version the authored edit."""
     content = path.read_bytes()
     data = json.loads(content.decode("utf-8-sig"))
-    fields(data, {"segments", "music", "accent", "theme", "sop_mode", "lang", "comment_seed"}, "剪辑稿")
-    if "sop_mode" in data and data["sop_mode"] not in {"be_rewrite", "double_be_rewrite", "story_be_cta"}:
-        raise ValueError("sop_mode 仅支持 be_rewrite / double_be_rewrite / story_be_cta")
+    fields(data, {"segments", "music", "accent", "theme", "sop_mode", "lang", "comment_seed", "episode"}, "剪辑稿")
+    if "episode" in data and data["episode"] != pack.get("episode"):
+        raise ValueError("短剧首页与分镜不一致，请用同一版 storyboard.json 重新编译")
+    if "sop_mode" in data and data["sop_mode"] not in {"be_rewrite", "double_be_rewrite", "story_be_cta", "story_cta"}:
+        raise ValueError("sop_mode 仅支持 be_rewrite / double_be_rewrite / story_be_cta / story_cta")
     if "lang" in data and data["lang"] not in {"zh", "en"}:
         raise ValueError("lang 仅支持 zh / en")
     if "comment_seed" in data and (not isinstance(data["comment_seed"], str) or not data["comment_seed"].strip()):
@@ -700,12 +702,19 @@ def text_layer(shot, cut, prof, font, accent, theme_id="noir_cinema"):
     if isinstance(cc, dict) and cc.get("title"):
         f_ct = get_font(font, round(w * .040))
         f_cs = get_font(font, round(w * .026))
-        cy = round(h * .50)
-        draw.rounded_rectangle((left, cy, right, cy + f_ct.size * 3 + 70), radius=16, fill=(14, 18, 28, 232), outline=accent, width=2)
-        draw.text((left + 20, cy + 14), cc.get("brand", "if_line"), font=f_cs, fill=accent)
-        draw.text((left + 20, cy + f_cs.size + 24), cc["title"], font=f_ct, fill="white")
-        if cc.get("button"):
-            draw.text((left + 20, cy + f_cs.size + f_ct.size + 38), f"[{cc['button']}]", font=f_cs, fill=accent)
+        rows = []
+        for key in ("brand", "title", "subtitle", "prompt", "button"):
+            face = f_ct if key == "title" else f_cs
+            color = accent if key in {"brand", "button"} else "white"
+            rows.extend((line, face, color) for line in wrap(cc.get(key, ""), face, width))
+        bottom = round(h * .77)
+        cy = bottom - 32 - sum(round(face.size * 1.45) for _, face, _ in rows)
+        if cy < h * .10:
+            raise ValueError("片尾引导卡内容超出画面，请精简文案")
+        draw.rounded_rectangle((left, cy, right, bottom), radius=16, fill=(14, 18, 28, 232), outline=accent, width=2)
+        for line, face, color in rows:
+            draw.text((left + 20, cy + 16), line, font=face, fill=color, anchor="lt")
+            cy += round(face.size * 1.45)
     return layer
 
 
@@ -981,8 +990,8 @@ def _is_visual_cut(prev_cut, cur_cut) -> bool:
     )
 
 
-def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
-    """Validate full-video 5-act story -> wrong choice -> BE -> ending CTA popup flow."""
+def _validate_story_be_cta(edit_segments, counts, fps, *, linear=False) -> dict:
+    """Validate short drama timing, with a wrong-choice arc only for interactive stories."""
     errors: list[str] = []
     warnings: list[str] = []
     total_sec = sum(counts) / fps
@@ -1102,7 +1111,8 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
                 cta_start = cut_t
             if cut_t < 3.0:
                 head_cap = " ".join(
-                    str(v or "") for v in (cut.get("headline"), cut.get("subtitle"), seg.get("caption"))
+                    str(v or "") for v in (cut.get("headline"), cut.get("context_hook"),
+                                            cut.get("subtitle"), seg.get("caption"))
                 )
                 if cut.get("rewrite_box") or cut.get("cta_card") or "if_line" in head_cap.lower():
                     errors.append("前 3 秒铁律违规：前 3 秒不得露出产品名/Logo/弹窗。")
@@ -1159,9 +1169,9 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
     silent_ratio = round(silent_seconds / total_sec, 3) if total_sec > 0 else 0.0
 
     if total_sec > 75.0:
-        errors.append(f"story_be_cta 时长超限：当前 {total_sec:.1f}s，上限 75s。")
+        errors.append(f"短剧时长超限：当前 {total_sec:.1f}s，上限 75s。")
     elif total_sec < 35.0 or total_sec > 65.0:
-        warnings.append(f"story_be_cta 当前总时长 {total_sec:.1f}s；建议控制在 45–65s（紧凑版 35–45s）以兼顾完整故事与完播。")
+        warnings.append(f"短剧当前总时长 {total_sec:.1f}s；建议控制在 45–65s（紧凑版 35–45s）以兼顾完整故事与完播。")
     if total_sec >= 45.0 and avg_cut_seconds > 3.0:
         warnings.append(
             f"平均切镜间隔 {avg_cut_seconds:.2f}s（共 {total_cuts} 刀，> 3.0s），45 秒以上成片建议切密反应镜或道具镜以保持动感。"
@@ -1179,18 +1189,21 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
             f"无对白静默占 {round(silent_ratio * 100)}%（{silent_seconds:.1f}s / {total_sec:.1f}s > 25%），手机端观感易显拖沓。"
         )
 
-    if be_count < 1 or be_start is None:
+    if linear:
+        if choice_start is not None or be_count:
+            errors.append("story_cta 不插入互动选项或坏结局印章。")
+    elif be_count < 1 or be_start is None:
         errors.append("story_be_cta 缺少坏结局段落（stage=be 或 cut.stamp）。")
     elif be_start < 18.0:
         warnings.append(f"坏结局开始于 {be_start:.1f}s（< 18s），建议前期先充分铺垫故事冲突再触发坏结局。")
 
-    if choice_selected is None:
+    if not linear and choice_selected is None:
         errors.append("story_be_cta 缺少选中坏结局选项的画面。")
-    elif be_start is not None and choice_selected >= be_start:
+    elif not linear and be_start is not None and choice_selected >= be_start:
         errors.append(f"互动选错（{choice_selected:.1f}s）必须发生在坏结局（{be_start:.1f}s）之前。")
 
     if cta_start is None:
-        errors.append("story_be_cta 缺少结尾引导卡（cta_card 或 rewrite_box）。")
+        errors.append("短剧缺少结尾引导卡（cta_card 或 rewrite_box）。")
     elif be_start is not None and cta_start <= be_start:
         errors.append(f"结尾平台弹窗（{cta_start:.1f}s）必须在坏结局（{be_start:.1f}s）之后弹出，避免提前切走故事。")
 
@@ -1228,8 +1241,8 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
 
 def validate_double_be_sop(edit_segments, counts, fps, *, sop_mode=None) -> dict:
     """Validate timing, 3s zero-logo hook, product reveal pacing, and SOP progression."""
-    if sop_mode == "story_be_cta":
-        return _validate_story_be_cta(edit_segments, counts, fps)
+    if sop_mode in {"story_be_cta", "story_cta"}:
+        return _validate_story_be_cta(edit_segments, counts, fps, linear=sop_mode == "story_cta")
 
     errors: list[str] = []
     warnings: list[str] = []

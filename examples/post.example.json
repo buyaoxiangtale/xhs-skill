@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "$comment": "分镜字段写在独立的 storyboard.json。visible_subjects、visual_focus、prompt_end_frame、video_refs 与动作时间标记见 storyboard.example.json。choice_setup、animatic_frame 和选项运镜见 storyboard.choice.example.json。示例人物、表演与道具按当前作品替换，见 references/config.md。",
+  "$comment": "本文件用于图文和配套推荐片。给剧本做完整短剧，改用 storyboard.choice.example.json 的 episode、shots 和片尾 cta_card，无需另填 post.json。字段见 references/config.md。",
   "work_title": "《作品名》",
   "theme": "noir_cinema",
   "renderer": "html",
@@ -21,7 +21,7 @@
   "post": {
     "platform": "xiaohongshu",
     "title": "填写本次标题",
-    "note": "填写发布正文全文，说明真实作品内容。",
+    "note": "填写发布正文全文，先说清人物关系和本集变故，再交代主角的难处与悬念。",
     "tags": []
   },
   "images": [
@@ -32,7 +32,7 @@
       "centering": [0.5, 0.35],
       "kicker": "VISUAL NOVEL",
       "title": "填写本次标题",
-      "subtitle": "用12字情绪钩子让路人忍不住翻页",
+      "subtitle": "补充主角想保住什么或为什么两难",
       "title_position": "bottom",
       "art_text": "",
       "source": {"locator": "填写对应的原作场景", "visual": "填写封面中的动作与素材出处"}

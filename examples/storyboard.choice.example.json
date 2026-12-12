@@ -3,6 +3,20 @@
   "theme": "editorial_magazine",
   "provider": "metaso",
   "sop_mode": "story_be_cta",
+  "episode": {
+    "work_title": "红绸",
+    "platform": "xhs",
+    "cover": {
+      "shot": "V1", "at": 0.65,
+      "title": "终点前，队友摔了",
+      "subtitle": "松开这根绸带，我就能跑第一"
+    },
+    "title": "双人赛最后一步，我该回头拉他吗？",
+    "setup": "双人赛决赛，我和搭档一路领先。他却在终点线前摔倒了。",
+    "stakes": "规则写得很清楚，两个人得牵着同一根绸带过线。可身后的脚步声已经追到了耳边。",
+    "question": "换作你，会停下来拉他，还是先冲过线？",
+    "tags": []
+  },
   "lang": "zh",
   "cast": [
     {"id": "林青", "gender": "female", "voice_id": "longanlingxin_v3.1"},
@@ -116,7 +130,7 @@
       "cuts": [
         {"at": 0, "video": "assets/clip_09.mp4", "caption": "none", "transition": "rewind"},
         {"at": 0.24, "video": "assets/clip_09.mp4", "caption": "none",
-         "cta_card": {"brand": "if_line", "title": "还差一步", "prompt": "你会松手吗？", "button": "去 if_line 重选"}}
+         "cta_card": {"brand": "if_line", "title": "你会松手吗？", "button": "去 if_line 体验互动故事"}}
       ]
     }
   ]

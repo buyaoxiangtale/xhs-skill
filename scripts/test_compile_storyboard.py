@@ -776,6 +776,60 @@ class CompileStoryboardTests(unittest.TestCase):
         self.assertIn("图片1=assets/frame_04.png", report)
         self.assertIn("入画主体：林青", report)
 
+    def test_episode_home_does_not_expose_notes_or_bad_ending(self):
+        path = Path(__file__).resolve().parents[1] / "examples" / "storyboard.choice.example.json"
+        data = json.loads(path.read_text("utf-8"))
+        data["episode"]["account"] = "内部账号名"
+        edit, _ = cs.compile_storyboard(data, source=path)
+        home = cs.home_review(edit["episode"])
+        for text in ("终点前，队友摔了", "规则写得很清楚", "if_line"):
+            self.assertIn(text, home)
+        for private in ("内部账号名", "clip_01", "小指松了", "一个人的终点", "她亲手丢掉资格"):
+            self.assertNotIn(private, home)
+        self.assertNotIn("双人赛最后一步", cs.render_blind_choice(data, edit["segments"]))
+        self.assertEqual(edit["segments"][1]["shots"][0]["subtitle"], data["shots"][1]["subtitle"])
+
+    def test_episode_rejects_stale_promises_and_premature_cta(self):
+        path = Path(__file__).resolve().parents[1] / "examples" / "storyboard.choice.example.json"
+        for field, value, error in [
+            ("title", "《红绸》", "作品名"), ("stakes", "", "stakes"),
+            ("shot", "V7", "揭底"), ("shot", "V42", "镜号"), ("at", 1, "cover.at"),
+            ("button", "点击重试", "if_line"), ("early", True, "引导卡"),
+        ]:
+            with self.subTest(field=field):
+                data = json.loads(path.read_text("utf-8"))
+                ep = data["episode"]
+                if field == "early":
+                    data["shots"][1]["cta_card"] = data["shots"][-1]["cuts"][-1]["cta_card"]
+                elif field == "button":
+                    data["shots"][-1]["cuts"][-1]["cta_card"][field] = value
+                elif field in {"shot", "at"}:
+                    ep["cover"][field] = value
+                else:
+                    ep[field] = value
+                with self.assertRaisesRegex(cs.StoryboardError, error):
+                    cs.compile_storyboard(data, source=path)
+
+    def test_linear_episode_uses_actual_cut_for_cover_and_keeps_the_ending(self):
+        shots = [_shot(1, "wide", 2), _shot(2, "medium", 3), _shot(3, "close", 3)]
+        shots[0].update(stage="hook", cuts=[
+            {"at": 0, "video": "a.mp4"}, {"at": .25, "video": "b.mp4"},
+            {"at": .5, "video": "a.mp4", "speed": 1.5}])
+        shots[1]["on_screen"] = "她递还失物，老人接过旧照片。"
+        shots[-1].update(stage="cta", cta_card={"title": "你还留着谁的照片？", "button": "去 if_line 看互动故事"})
+        data = dict(self.story(shots), sop_mode="story_cta", episode={
+            "work_title": "归途", "title": "末班车上谁丢了照片？",
+            "cover": {"title": "他落下了照片", "subtitle": "末班车马上要开了", "shot": "V1", "at": .75},
+            "setup": "老人下车后，座位上有张旧照片。", "stakes": "司机已经准备关门。",
+            "question": "她能追上他吗？"})
+        edit, _ = cs.compile_storyboard(data, source=Path("storyboard.json"))
+        self.assertEqual(edit["episode"]["cover"]["source"], "a.mp4")
+        self.assertAlmostEqual(edit["episode"]["cover"]["time"], 1.25)
+        review = cs.render_blind_timeline(data, edit["segments"])
+        self.assertIn("老人接过旧照片", review)
+        self.assertNotIn("选错", review)
+        self.assertNotIn("blind_review_choice", review)
+
     def test_cinema_presets_crossfade_and_hold_after(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

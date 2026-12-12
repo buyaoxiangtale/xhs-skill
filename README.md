@@ -20,6 +20,18 @@ Linux/macOS 将解释器路径替换为 `.venv/bin/python`。Linux 首次安装�
 
 ## 生成素材
 
+**从剧本做短剧**时，直接把原稿给 `xhs-vn-post`。助手按[短剧流程](references/episode.md)选戏和编写[带 episode 的分镜](examples/storyboard.choice.example.json)，完成首页盲测、剧本审核、配音、素材制作和剪辑。脚本分步复现如下，示例需替换为当前作品的真实素材。
+
+```powershell
+python scripts/compile_storyboard.py --input "work/作品名/storyboard.json"
+# 指定底图或选定镜头已就绪，先看封面和首页
+python promo-pack/scripts/promo_pack.py --workdir "work/作品名" cover
+# 按全视频流程备齐配音、镜头并重编译后，本地合成与整包机检
+python promo-pack/scripts/promo_pack.py --workdir "work/作品名" run
+```
+
+先看包内的 `blind_review_home.md`，再打开 `发布单.md` 查看成片、片尾推荐、完整文案和待审事项。线性剧本可保留原结局，互动剧本可接回原作的选择。
+
 做内容介绍时，先按[阅读与选戏](references/story-editing.md)写《作品理解稿.md》，再按[图文编排](references/carousel.md)决定翻页、画幅与上屏字。整组使用插画也可附理解稿。只整理既定图片时，可省略 editorial_brief。底图文字、排版文字和数字出处汇入审核包。
 
 复制 [examples/post.example.json](examples/post.example.json) 到 `work/作品名/post.json`，替换示例素材路径、真实台词、出处和文案。相对路径按配置所在目录解析。
