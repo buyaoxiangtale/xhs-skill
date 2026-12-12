@@ -1,6 +1,6 @@
 ---
 name: xhs-vn-post
-description: 给一份剧本、小说片段或 if_line 原作，制作能让陌生观众看懂的封面、标题、简介、配音短剧和 if_line 片尾推荐。支持线性故事、互动坏结局、作品推荐和图文轮播。交付本地审核包，实际发布另须用户明确同意。
+description: 给一份剧本、小说片段或 if_line 原作，制作易懂的封面、标题、简介、配音短剧和 if_line 片尾推荐。也可单独多轮审核剧本和分镜的易懂度与吸引力。支持线性故事、互动坏结局、作品推荐和图文轮播。交付本地审核包，实际发布另须用户明确同意。
 ---
 
 # 视觉小说图文与剧情短片
@@ -10,6 +10,7 @@ description: 给一份剧本、小说片段或 if_line 原作，制作能让陌�
 | 任务 | 何时用 | 先读 | 核心脚本 |
 | --- | --- | --- | --- |
 | 剧本到短剧宣传包（默认） | 用户给剧本、故事片段或分镜，要做短剧或完整推广 | [首页与短剧](references/episode.md)、[全视频流程](references/story-video-sop.md)、[导演分镜](references/director-storyboarding.md) | 主动写带 `episode` 的分镜，编译、出封面、制作影片，再用 `promo_pack.py run` 交付本地审核包 |
+| 只审剧本或分镜 | 要求查哪里看不懂、哪里会划走、改稿或复审 | [AI 多轮自审](references/director-storyboarding.md#创作自审) | 对已有材料逐轮审，给出具体问题、修改和复看结果。只有剧本时用原句或段号定位，不虚构分镜或看片结论 |
 | 作品推荐 | 从原作选戏做轮播，或配套做有声推荐 | [阅读与选戏](references/story-editing.md)。出图读[图文编排](references/carousel.md)和[视觉检查](references/aesthetic-craft.md)，剪片读[剪辑与表演](promo-pack/references/directing.md) | 图文用 `scripts/compose_screens.py`，视频用 `promo-pack/scripts/promo_pack.py` |
 | `be_rewrite` | 用一至两个坏结局引出改写或好选项，做图文或短视频 | [坏结局改写 SOP](references/double-be-sop.md)，图文沿用视觉检查 | 按交付物使用上一行的图文或视频脚本 |
 | `story_be_cta` | 明确要做互动错选，片尾引回同一决定 | [首页与短剧](references/episode.md)、[全视频故事 SOP](references/story-video-sop.md) 和[导演分镜](references/director-storyboarding.md) | 同上。仅要审剧本时交首页稿、抉择稿和时间轴 |
@@ -55,7 +56,7 @@ python $compose --preflight "本次包目录"
 
 **图文检查**按[双门禁规范](references/aesthetic-craft.md)执行。Gate 1 只用各页上屏文字盲测，通过后合成。Gate 2 逐页看预览和成图。
 
-**全视频模式**按[全视频故事 SOP](references/story-video-sop.md)完成分镜自审、时间轴盲测、用户审剧本、配音和生成。编译产物 `direction_review.md` 用于内部检查画面、提示词和剪点。
+**全视频模式**默认由执行本技能的 AI 做[剧本三读、分镜三看](references/director-storyboarding.md#创作自审)。先查易懂度，再找吸引力最弱的一刻，修改后回看。逐轮填写编译返回的 `ai_review` 记录，运行 `--check-review` 核对当前版，再按[全视频故事 SOP](references/story-video-sop.md)做独立盲测、用户审剧本、配音和生成。编译、核对记录都不能代替 AI 实际审稿。
 
 **交付前先自行看成品。** 按[视觉自审与返工](references/visual-review.md)逐次检查实际图片、视频和 UI。
 

@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import media_gen as mg  # noqa: E402
 import metaso_h3 as mh  # noqa: E402
 import story_direction as direction  # noqa: E402
+import story_review  # noqa: E402
 import tts_cosyvoice as tts  # noqa: E402
 from episode import build_episode, home_review  # noqa: E402
 
@@ -1298,19 +1299,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--outdir", type=Path)
     parser.add_argument("--check-refs", action="store_true", help="缺少参考图时失败。默认只提示；上一镜尾帧不要求已经存在")
+    parser.add_argument("--check-review", action="store_true", help="只读核对本版剧本、分镜各三轮 AI 自审记录，不写编译产物")
     args = parser.parse_args(argv)
     source = args.input.resolve()
+    outdir = (args.outdir or source.parent).resolve()
     try:
         data = json.loads(source.read_text(encoding="utf-8-sig"))
         edit, jobs = compile_storyboard(
-            data, source=source, check_refs=args.check_refs, hint_missing_refs=not args.check_refs,
-            hint_prompts=True,
+            data, source=source, check_refs=args.check_refs, hint_missing_refs=not (args.check_refs or args.check_review),
+            hint_prompts=not args.check_review,
+        )
+        record, issues = story_review.review_packet(
+            outdir, data, edit, jobs, _viewer_lines, check_only=args.check_review,
         )
     except (OSError, json.JSONDecodeError, StoryboardError, mg.MediaGenError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
-    outdir = (args.outdir or source.parent).resolve()
-    outdir.mkdir(parents=True, exist_ok=True)
+    audit = {"ai_review": str(record), "review_issues": issues}
+    if args.check_review:
+        print(json.dumps(audit, ensure_ascii=False))
+        return 2 if issues else 0
     (outdir / "video-edit.json").write_text(json.dumps(edit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (outdir / "media_jobs.json").write_text(json.dumps(jobs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     timeline = outdir / "blind_review_timeline.md"
@@ -1325,6 +1333,7 @@ def main(argv: list[str] | None = None) -> int:
         home.write_text(home_review(edit["episode"]), encoding="utf-8")
         extra["blind_home"] = str(home)
     print(json.dumps({
+        **audit,
         **extra,
         "video_edit": str(outdir / "video-edit.json"),
         "media_jobs": str(outdir / "media_jobs.json"),

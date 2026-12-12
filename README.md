@@ -20,10 +20,12 @@ Linux/macOS 将解释器路径替换为 `.venv/bin/python`。Linux 首次安装�
 
 ## 生成素材
 
-**从剧本做短剧**时，直接把原稿给 `xhs-vn-post`。助手按[短剧流程](references/episode.md)选戏和编写[带 episode 的分镜](examples/storyboard.choice.example.json)，完成首页盲测、剧本审核、配音、素材制作和剪辑。脚本分步复现如下，示例需替换为当前作品的真实素材。
+**从剧本做短剧**时，直接把原稿给 `xhs-vn-post`。助手按[短剧流程](references/episode.md)选戏和编写[带 episode 的分镜](examples/storyboard.choice.example.json)，默认做[剧本三读、分镜三看](references/director-storyboarding.md#创作自审)，再走独立盲测、用户审稿、配音、素材制作和剪辑。可单独要求 AI 审稿。脚本分步复现如下，示例需替换为当前作品的真实素材。
 
 ```powershell
 python scripts/compile_storyboard.py --input "work/作品名/storyboard.json"
+# AI 完成六轮自审后，核对返回的 ai_review 记录。编译器不调用模型或代填评分。
+python scripts/compile_storyboard.py --input "work/作品名/storyboard.json" --check-review
 # 指定底图或选定镜头已就绪，先看封面和首页
 python promo-pack/scripts/promo_pack.py --workdir "work/作品名" cover
 # 按全视频流程备齐配音、镜头并重编译后，本地合成与整包机检

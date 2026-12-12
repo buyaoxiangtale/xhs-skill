@@ -7,6 +7,7 @@ venv/
 # Local work, generated packages, and account credentials.
 /work/
 /out/
+ai_review/
 /post.json
 /promo-pack/examples/demo/materials/
 /promo-pack/examples/demo/shots.json

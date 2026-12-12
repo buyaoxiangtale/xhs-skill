@@ -11,7 +11,7 @@ description: 将短剧分镜和素材制作成含封面、标题、简介、成�
 
 ## 短剧包
 
-如果用户只给剧本，先按主技能 `references/episode.md` 选戏、编写带 `episode` 的分镜并走审稿与媒体制作。已有此类分镜时直接读取它和同目录同版 `video-edit.json`。沿用同一份编译稿做标题、简介、封面和 if_line 引导。无需为视频另写图文稿或运行 init。
+如果用户给剧本或要改戏，按主技能 `references/episode.md` 选戏、编写带 `episode` 的分镜，由 AI 按 `references/director-storyboarding.md` 做剧本三读和分镜三看，核对本版记录后走盲测、用户审稿和媒体制作。仅打包已选素材时直接读取分镜和同目录同版 `video-edit.json`，不声称已完成未做的审稿。沿用同一份编译稿做标题、简介、封面和 if_line 引导。无需为视频另写图文稿或运行 init。
 
 1. 首个封面镜头或专用底图可用时跑 `python scripts/promo_pack.py --workdir "作品目录" cover`，看 `out/home/blind_review_home.md` 与实际手机缩略图。确认封面加标题讲清这集发生的事，简介补足动机与代价。
 2. 素材齐全后跑 `python scripts/promo_pack.py --workdir "作品目录" run`，依次完成 plan、video、copy、check。每次更新剧本或文案都回到分镜源文件，重编译再出包。按主技能的 `references/story-video-sop.md` 复核片尾和完整包。只用 `check --video-only` 的结果仅供内部审片。
