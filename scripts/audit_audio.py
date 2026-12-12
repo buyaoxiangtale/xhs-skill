@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import array
+import math
 import wave
 
 
@@ -13,12 +14,13 @@ def _windows(path: str):
         rate = handle.getframerate()
         width = handle.getsampwidth()
         channels = handle.getnchannels()
-        raw = handle.readframes(handle.getnframes())
+        frames = handle.getnframes()
+        raw = handle.readframes(frames)
     if rate <= 0 or width != 2 or channels < 1:
         raise ValueError(f"只接受 16-bit wav：{path}")
-    usable = raw[: len(raw) - (len(raw) % (2 * channels))]
-    samples = array.array("h")
-    samples.frombytes(usable)
+    if len(raw) != frames * 2 * channels:
+        raise ValueError("采样数据不完整")
+    samples = array.array("h", raw)
     frame_count = len(samples) // channels
     window = max(1, rate // 50)
     peaks = []
@@ -28,12 +30,16 @@ def _windows(path: str):
             for channel in range(channels):
                 peak = max(peak, abs(int(samples[index * channels + channel])))
         peaks.append(peak)
-    return rate, window, peaks
+    return rate, window, peaks, samples, frames
 
 
 def audit_wav(path: str, *, expect_silent: bool = False, expect_speech: bool = False) -> list[str]:
     """Return human-readable problems. An empty list means the wav passed."""
-    rate, window, peaks = _windows(path)
+    rate, window, peaks, _, _ = _windows(path)
+    return _warnings(rate, window, peaks, expect_silent, expect_speech)
+
+
+def _warnings(rate, window, peaks, expect_silent, expect_speech):
     issues = []
     if expect_silent and any(peak >= 400 for peak in peaks):
         issues.append("静音镜仍有音轨能量")
@@ -49,6 +55,23 @@ def audit_wav(path: str, *, expect_silent: bool = False, expect_speech: bool = F
         if min(tail) > 2000:
             issues.append("台词尾部能量未回落就碰到硬切")
     return issues
+
+
+def voice_profile(path: str) -> dict:
+    """Estimate the audible window of a dry WAV, not phonemes or perceived loudness."""
+    rate, window, peaks, samples, frames = _windows(path)
+    active = [i for i, peak in enumerate(peaks) if peak >= 400]
+    if not active:
+        raise ValueError("配音没有可辨认的有声区间")
+    rms = math.sqrt(sum(sample * sample for sample in samples) / len(samples))
+    return {
+        "seconds": round(frames / rate, 4),
+        "start": round(active[0] * window / rate, 4),
+        "end": round(min(frames, (active[-1] + 1) * window) / rate, 4),
+        "rms_dbfs": round(20 * math.log10(rms / 32768), 2),
+        "full_scale": sum(sample in (-32768, 32767) for sample in samples),
+        "warnings": _warnings(rate, window, peaks, expect_silent=False, expect_speech=True),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -50,6 +50,8 @@
 
 使用秘塔 H3 时，单镜 `video_refs` 是按顺序直传的相对图片路径数组。`refs` 供 `prompt_frame` 生图使用。编号按起始图、各张 `video_refs`、终点图排列，编译会写出 `image_roles` 并检查越界图号。中文视频提示词使用 `video_prefix_zh`。道具的 `appearance` 用于英文提示词，可另填 `appearance_zh` 给秘塔中文视频，缺少时继续沿用原道具描述。批跑只为口型镜上传 WAV，短于 2 秒时上传副本补到 2.1 秒。
 
+`media_gen.py run-jobs --through review` 在任务目录下生成 `ai_review/video/index.html`，返回各镜的 `record`。按[视频输入复核](media-gen.md#视频输入复核)实际看图听音后写入。记录按送出的提示词、参数、图片顺序与文件内容、配音和分镜信息区分版本。秘塔用最终请求的图序与参数，ComfyUI 预览本地提示词和待上传素材，不连接远端工作流。注意核对音频用途，`edit_only` 表示仅在剪辑时加入。按原 WAV 每 20 毫秒估算有声区间。开口指令偏晚或收口偏早超过 0.15 秒、相邻对白 RMS 相差至少 6 dB、满量程采样、居中铺满预估裁损至少 5% 都提示复核。阈值不能代替试听、看图或判断人物表演。
+
 秘塔剧情对白使用 `close`、`closeup` 或 `medium` 景别且能看见说话人的嘴时，镜头填 `lip_sync: true`。背影、遮挡等看不见嘴的画外音镜头可显式填 `mouth_visible: false`。多人同框时，`speaker` 指定说话人，`silent_on_screen` 填需要保持闭嘴的出镜角色名数组，例如 `["Vanessa"]`。
 
 `end_frame` 填已有的相对图片路径，`prompt_end_frame` 填动作终点的文字描述，两者二选一。`prompt_end_frame` 需要 `prompt_frame` 或 `last_frame_from` 提供本镜起始图。视频批跑会基于首帧局部编辑生成尾帧。旧分镜的图片路径别名仍可读取，编辑旧分镜时可将路径迁到 `end_frame`。秘塔带音频的口型镜禁用 `last_frame_from` 和尾帧字段。见[分镜示例](../examples/storyboard.example.json)与[提示词及验收流程](prompt-craft.md)。

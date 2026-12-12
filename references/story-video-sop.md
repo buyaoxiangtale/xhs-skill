@@ -31,7 +31,7 @@
 5. **配音、重编译，再过门禁生成。** 用户点头后分两段做。估算秒数不能拿去生视频。
    **5a（配音与重编译）。** 先跑 `tts_cosyvoice.py`，生成并试听验收所有对白 WAV。某一镜不满意时，用 `--shot V5` 只重配这一镜。全部通过后重新编译，把 `audio`、实测 `seconds` 与 `clip_seconds` 刷进 `media_jobs.json` 和 `video-edit.json`。参考素材已齐时，可同时加 `--check-refs`。
    **5a.5（Animatic 节奏预演，零视频额度损耗）。** 配音重编译后，先复核新版动作秒数，再跑 `promo_pack.py --workdir "作品目录" animatic`。用已有片段、本镜首帧或专用分镜图，配合真实 WAV、字幕和选项卡预演。缺图会显示占位，标记待验镜号。以原速在按钮选中前做一次选择，再看损失和反应能否在盖章前读完。占位只验时长，实际底图和片段到位后重看。按[剪点复核](../promo-pack/references/directing.md#剪点复核)检查。时间轴变化时，在新版逐轮确认原判断，重点复看前三秒、最弱剪点与结尾，重新核对自审记录。
-   **5b（Gate A → 媒体生成）。** 按[出图与首尾帧规范](prompt-craft.md)准备人物和场景参考，素材齐备后用 `--check-refs` 编译。对照本镜实际素材过 Gate A，按镜头类型验收起始图、终点图或多图职责，再跑视频。秘塔分镜试跑用外置秘塔配置和 `--resolution 480p`。随后过 Gate B、Gate C。
+   **5b（Gate A → 媒体生成）。** 按[出图与首尾帧规范](prompt-craft.md)准备人物和场景参考，素材齐备后用 `--check-refs` 编译。先验起止帧或直传参考，再做[视频输入复核](media-gen.md#视频输入复核)。先解决画面起点、动作指令和配音之间的矛盾，最后提交视频。秘塔试跑用外置秘塔配置和 `--resolution 480p`。随后过 Gate B、Gate C。
 6. **用户审完整包。** 交付前完成[视觉自审与返工](visual-review.md)和[首页复核](episode.md#制作与交付)。用户须明确同意这一版完整素材、平台和实际账号才可发布。
 
 ## 一、单一数据源
@@ -102,7 +102,14 @@ python scripts/tts_cosyvoice.py --input "作品目录/storyboard.json"
 python scripts/tts_cosyvoice.py --input "作品目录/storyboard.json" --shot V5
 python scripts/compile_storyboard.py --input "作品目录/storyboard.json"
 python scripts/audit_audio.py --wav "作品目录/assets/voice_v01.wav" --expect speech
-python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso.json" run-jobs --jobs "作品目录/media_jobs.json" --resolution 480p
+# 在首尾帧或直传图片准备好后进行本地复核。
+$config = "$env:USERPROFILE/.xhs-vn-post/media.metaso.json"
+$jobs = "作品目录/media_jobs.json"
+python scripts/media_gen.py --config $config run-jobs --jobs $jobs --resolution 480p --through review
+# AI 逐镜完成 Gate A 的图片、配音与提示词记录，再核对当前版本。
+python scripts/media_gen.py --config $config run-jobs --jobs $jobs --resolution 480p --through check-review
+# 下面一步实际提交视频，只用于已经确认的制作任务。
+python scripts/media_gen.py --config $config run-jobs --jobs $jobs --resolution 480p --require-input-review
 ```
 
 选适合当前人物的音色并填写表演指令。检查生成报告和实听结果。需要升级试片画质时，按[媒体指南](media-gen.md#秘塔-minimax-h3-图片与配音参考)操作。
@@ -111,7 +118,7 @@ python scripts/media_gen.py --config "$env:USERPROFILE/.xhs-vn-post/media.metaso
 
 用户确认剧本之后启动 Gate A、B、C。
 
-**Gate A。** 提交前逐镜读 `media_jobs.json` 中本镜用到的 `frame_prompt`、`prompt_end_frame`、`video_prompt`，对照各自的参考图核对谁入画、能看见哪个部位、谁操作道具。发现角色遗漏或指代不清，回到 `storyboard.json` 改对应提示词并重编译。先验收严格构图镜头的起始图，再据此出终点图，核对五官、服饰和画风。提交视频前按实际成片裁切检查起止帧，核对多图直传的编号与职责。需要分段执行时，见[出图与首尾帧规范](prompt-craft.md)。
+**Gate A。** 生图前读本镜 `frame_prompt` 和 `prompt_end_frame`，对照参考图核对谁入画、谁操作道具。按[出图与首尾帧规范](prompt-craft.md)分步验收。提交视频前按[视频输入复核](media-gen.md#视频输入复核)逐镜查看加入画风和口型约束后的最终提示词、实际图片及 WAV，检查开口收口、动作起点、裁切和音量。先修正问题输入，再用同版素材复核。交稿附上被打回的镜号、理由、修改与复验结果。
 
 **Gate B。** 片段都落盘、还没烧字幕时：
 

@@ -26,13 +26,16 @@ Linux/macOS 将解释器路径替换为 `.venv/bin/python`。Linux 首次安装�
 python scripts/compile_storyboard.py --input "work/作品名/storyboard.json"
 # AI 完成六轮自审后，核对返回的 ai_review 记录。编译器不调用模型或代填评分。
 python scripts/compile_storyboard.py --input "work/作品名/storyboard.json" --check-review
+# 已备好配音和实际输入图并重编译后，先本地逐镜核对，再按授权生成视频
+python scripts/media_gen.py run-jobs --jobs "work/作品名/media_jobs.json" --through review
+python scripts/media_gen.py run-jobs --jobs "work/作品名/media_jobs.json" --through check-review
 # 指定底图或选定镜头已就绪，先看封面和首页
 python promo-pack/scripts/promo_pack.py --workdir "work/作品名" cover
 # 按全视频流程备齐配音、镜头并重编译后，本地合成与整包机检
 python promo-pack/scripts/promo_pack.py --workdir "work/作品名" run
 ```
 
-先看包内的 `blind_review_home.md`，再打开 `发布单.md` 查看成片、片尾推荐、完整文案和待审事项。线性剧本可保留原结局，互动剧本可接回原作的选择。
+生成前按[视频输入复核](references/media-gen.md#视频输入复核)打开 `ai_review/video/index.html`，由 AI 核对本版图片、声音和送出提示词。正式制作通过 `run-jobs --require-input-review` 提交。交付时先看包内的 `blind_review_home.md`，再打开 `发布单.md` 查看成片、片尾推荐、完整文案和待审事项。线性剧本可保留原结局，互动剧本可接回原作的选择。
 
 做内容介绍时，先按[阅读与选戏](references/story-editing.md)写《作品理解稿.md》，再按[图文编排](references/carousel.md)决定翻页、画幅与上屏字。整组使用插画也可附理解稿。只整理既定图片时，可省略 editorial_brief。底图文字、排版文字和数字出处汇入审核包。
 

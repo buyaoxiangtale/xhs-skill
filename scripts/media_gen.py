@@ -772,6 +772,8 @@ def apply_style_lock(prompt: str, style_id: str | None, *, kind: str, chinese_vi
         return str(style.get("video_prefix_zh") or "") + prompt
     positive = str(style.get("positive_lock") or "").strip()
     negative = str(style.get("negative_lock") or "").strip()
+    if kind == "video":
+        negative = re.sub(r"\btext\b", "added captions and titles", negative)
     if not positive and not negative:
         return prompt
     prefix = str(style.get("video_prefix") or "") if kind == "video" else ""
@@ -1233,8 +1235,9 @@ def run_video(
     reference_images: list[Path] | None = None,
     speaker: str = "",
     silent_on_screen: list[str] | None = None,
+    preview_only: bool = False,
 ) -> dict[str, Any]:
-    dest = _ensure_output_writable(output, overwrite)
+    dest = output.resolve() if preview_only else _ensure_output_writable(output, overwrite)
     validate_seed(seed)
     if video_provider(cfg) == "metaso":
         from metaso_h3 import MODEL, build_request, is_chinese_prompt
@@ -1253,6 +1256,14 @@ def run_video(
             lip_sync=lip_sync, generate_audio=generate_audio, reference_images=reference_images,
             chinese=chinese, dialogue=dialogue, speaker=speaker, silent_on_screen=silent_on_screen,
         )
+        if preview_only:
+            # Read the final request, including the real input order, without persisting
+            # base64 media, constructing a client or creating any remote task.
+            return {
+                "provider": "metaso", "prompt": sent,
+                "settings": {k: v for k, v in request.items() if k != "content"},
+                "roles": [item["role"] for item in request["content"][1:]],
+            }
         res = _metaso_client(cfg).generate(request, dest, timeout=timeout)
         kind = "t2v"
         if first_frame or last_frame:
@@ -1278,6 +1289,13 @@ def run_video(
     w = int(width or p_vals.get("width", 768))
     h = int(height or p_vals.get("height", 1344))
     frames = int(length or p_vals.get("length", 124))
+    if preview_only:
+        return {
+            "provider": "comfyui", "prompt": sent,
+            "settings": {"width": w, "height": h, "frames": frames, "seed": seed},
+            "roles": [role for role, path in (("first_frame", first_frame), ("last_frame", last_frame),
+                                               ("audio", audio)) if path],
+        }
     pfx = prefix or spec.get("default_prefix", "cg/gen")
     tr = transport or build_transport(cfg, cfg_path, secrets)
     ff_name = None
@@ -1426,6 +1444,7 @@ def run_jobs(
     transport=None,
     resolution: str | None = None,
     through: str = "video",
+    require_input_review: bool = False,
 ) -> dict[str, Any]:
     """Run media_jobs.json. style_id and dialogue always come from the job, not from the caller."""
     source = jobs_path.resolve()
@@ -1434,6 +1453,13 @@ def run_jobs(
     if not isinstance(rows, list) or not rows:
         raise MediaGenError("media_jobs.json 缺少 jobs")
     root = source.parent
+    if through not in {"first-frame", "end-frame", "review", "check-review", "video"}:
+        raise MediaGenError("不支持的 run-jobs 阶段")
+    if require_input_review and through != "video":
+        raise MediaGenError("--require-input-review 仅用于提交视频")
+    review_dir = root / "ai_review" / "video"
+    guarded = through == "video" and (require_input_review or review_dir.exists())
+    inspecting = guarded or through in {"review", "check-review"}
     selected = rows
     if shot_id:
         selected = [row for row in rows if row.get("shot_id") == shot_id]
@@ -1441,6 +1467,19 @@ def run_jobs(
             raise MediaGenError(f"media_jobs 里没有镜头 {shot_id}")
     by_id = {row.get("shot_id"): row for row in rows}
     metaso = video_provider(cfg) == "metaso"
+    if inspecting:
+        import video_inputs
+
+        if data.get("provider") and data["provider"] != video_provider(cfg):
+            raise MediaGenError("视频服务与编译稿不符，请核对 --provider 和分镜配置")
+        if len(by_id) != len(rows):
+            raise MediaGenError("镜号重复，无法核对逐镜视频输入")
+        video_inputs.validate_paths(root, selected, by_id)
+        source_notes = video_inputs.source_notes(root, data, selected)
+        if guarded:
+            generating = {row["shot_id"] for row in selected if overwrite or not (root / row["video"]).is_file()}
+            if any(by_id[sid].get("last_frame_from") in generating for sid in generating):
+                raise MediaGenError("前镜将重做，需用 --shot 分别提交，更新尾帧后再审后镜")
     spec = (cfg.get("video") or {}).get("t2v") or {}
     from metaso_h3 import IMAGE_TYPES, audio_seconds, check_image_numbers, image_inputs
 
@@ -1454,7 +1493,7 @@ def run_jobs(
         has_first = bool(str(row.get("frame_prompt") or "").strip() or row.get("last_frame_from"))
         if end_prompt and (end_rel or not has_first):
             raise MediaGenError(f"{shot} 的 prompt_end_frame 需要首帧，并且不能同时填写 end_frame")
-        if through == "video" and end_prompt and not (metaso or spec.get("last_frame_node")):
+        if (inspecting or through == "video") and end_prompt and not (metaso or spec.get("last_frame_node")):
             raise MediaGenError(f"{shot} 的尾帧需要配置 ComfyUI last_frame_node")
         if through != "first-frame" and end_rel and (metaso or spec.get("last_frame_node")):
             if not (root / end_rel).is_file():
@@ -1492,6 +1531,7 @@ def run_jobs(
         count = len(image_inputs(has_first, raw_refs, end_rel or end_prompt, has_audio=uses_audio))
         check_image_numbers(str(row.get("video_prompt") or ""), count)
     results = []
+    pending = []
     for row in selected:
         shot = str(row.get("shot_id") or "")
         style_id = str(row.get("style_id") or "")
@@ -1512,7 +1552,7 @@ def run_jobs(
         complexity = None if "complexity" not in row or row.get("complexity") is None else str(row.get("complexity"))
         frame_seed = _job_seed(row, "frame_seed")
         video_seed = _job_seed(row, "video_seed")
-        refresh_first = overwrite and through != "end-frame"
+        refresh_first = overwrite and through != "end-frame" and not inspecting
         tail = None
         if row.get("last_frame_from"):
             prev = by_id.get(row["last_frame_from"])
@@ -1520,16 +1560,21 @@ def run_jobs(
                 raise MediaGenError(f"{shot} 的 last_frame_from 找不到对应镜头")
             prev_video = (root / str(prev["video"])).resolve()
             tail = prev_video.with_name(prev_video.stem + "_tail.png")
-            if tail.exists() and not refresh_first:
+            if inspecting and (not tail.is_file() or
+                               (prev_video.is_file() and tail.stat().st_mtime_ns < prev_video.stat().st_mtime_ns)):
+                raise MediaGenError(f"{shot} 前镜尾帧缺失或过期，先更新并复核首帧")
+            if inspecting or (tail.exists() and not refresh_first):
                 results.append({"shot_id": shot, "step": "tail", "status": "skipped", "output": str(tail)})
             else:
                 extract_frame(prev_video, "tail", tail, overwrite=True)
                 results.append({"shot_id": shot, "step": "tail", "status": "ran", "output": str(tail)})
         if frame_prompt:
+            if inspecting and not frame_out.is_file():
+                raise MediaGenError(f"{shot} 缺少首帧 {frame_out.name}，审查阶段不会生成素材")
             edit_refs = list(refs)
             if tail is not None and all(path != tail for path in edit_refs):
                 edit_refs.append(tail)
-            if frame_out.exists() and not refresh_first:
+            if inspecting or (frame_out.exists() and not refresh_first):
                 results.append({"shot_id": shot, "step": "frame", "status": "skipped", "output": str(frame_out)})
             elif edit_refs:
                 run_edit(
@@ -1556,14 +1601,17 @@ def run_jobs(
                 raise MediaGenError(f"{shot} 缺少用于生成尾帧的首帧")
             last_frame = root / _end_frame_output_for(str(row["video"]))
             cached = last_frame.is_file() and last_frame.stat().st_mtime_ns >= first.stat().st_mtime_ns
-            if overwrite or not cached:
+            if inspecting and not cached:
+                raise MediaGenError(f"{shot} 尾帧缺失或过期，先更新并复核尾帧")
+            regenerate_end = not inspecting and (overwrite or not cached)
+            if regenerate_end:
                 _edit_end_frame(
                     cfg, cfg_path, secrets, first=first, prompt=end_prompt, output=last_frame,
                     style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=True,
                     transport=transport, complexity=complexity, seed=frame_seed,
                 )
             results.append({
-                "shot_id": shot, "step": "end_frame", "status": "skipped" if cached and not overwrite else "ran",
+                "shot_id": shot, "step": "end_frame", "status": "ran" if regenerate_end else "skipped",
                 "output": str(last_frame),
             })
         elif end_rel:
@@ -1602,13 +1650,31 @@ def run_jobs(
                 video_options["seconds"] = float(raw_sec)
             else:
                 length = seconds_to_frames(float(raw_sec), spec)
-        run_video(
-            cfg, cfg_path, secrets, prompt=video_prompt, output=video_out, first_frame=first,
+        options = dict(
+            prompt=video_prompt, output=video_out, first_frame=first,
             last_frame=last_frame, audio=audio_path, length=length, seed=video_seed,
             style_id=style_id, shot_id=shot, dialogue=dialogue, overwrite=overwrite, transport=transport,
             **video_options,
         )
+        if inspecting:
+            preview = run_video(cfg, cfg_path, secrets, preview_only=True, **options)
+            item = video_inputs.inspect_job(root, row, options, preview, source_notes.get(shot))
+            pending.append((options, item))
+            continue
+        run_video(cfg, cfg_path, secrets, **options)
         results.append({"shot_id": shot, "step": "video", "status": "ran", "output": str(video_out)})
+    if inspecting and pending:
+        review = video_inputs.review_packet(review_dir, [item for _, item in pending], write=through == "review")
+        if through != "review" and review["issues"]:
+            raise MediaGenError("视频输入尚未验收。请先运行 --through review。 " + " / ".join(review["issues"]))
+        if not guarded:
+            return review
+        # Check all shots before spending quota. A previous shot can take minutes,
+        # so recheck file contents just before each submission as well.
+        for options, item in pending:
+            video_inputs.check_files(root, item)
+            run_video(cfg, cfg_path, secrets, **options)
+            results.append({"shot_id": item["shot_id"], "step": "video", "status": "ran", "output": str(options["output"])})
     return {"jobs": results}
 
 
@@ -1697,8 +1763,9 @@ def main(argv: list[str] | None = None) -> int:
     p_jobs.add_argument("--overwrite", action="store_true")
     p_jobs.add_argument("--provider", choices=["comfyui", "metaso"])
     p_jobs.add_argument("--resolution", help="秘塔 H3 分辨率覆盖")
-    p_jobs.add_argument("--through", choices=["first-frame", "end-frame", "video"], default="video",
-                        help="只做到首帧、做到尾帧，或继续生成视频")
+    p_jobs.add_argument("--through", choices=["first-frame", "end-frame", "review", "check-review", "video"],
+                        default="video", help="首帧、尾帧、本地预览输入、只读核对验收，或生成视频")
+    p_jobs.add_argument("--require-input-review", action="store_true", help="仅提交已逐镜验收且内容未变化的视频输入")
 
     args = parser.parse_args(argv)
     try:
@@ -1719,7 +1786,13 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
 
-        cfg_path, cfg, secrets = load_private_config(args.config)
+        offline = args.command == "run-jobs" and args.through in {"review", "check-review"}
+        if offline and not (args.config or os.environ.get("XHS_MEDIA_CONFIG") or default_private_config_path().is_file()
+                            or (REPO_ROOT / "media.local.json").is_file()):
+            provider = json.loads(args.jobs.read_text(encoding="utf-8-sig")).get("provider") or "comfyui"
+            cfg_path, cfg, secrets = args.jobs, {"video": {"provider": provider}}, []
+        else:
+            cfg_path, cfg, secrets = load_private_config(args.config)
         if getattr(args, "provider", None):
             cfg.setdefault("video", {})["provider"] = args.provider
         if args.command == "doctor":
@@ -1734,6 +1807,7 @@ def main(argv: list[str] | None = None) -> int:
             res = run_jobs(
                 cfg, cfg_path, secrets, jobs_path=args.jobs, shot_id=args.shot,
                 overwrite=args.overwrite, resolution=args.resolution, through=args.through,
+                require_input_review=args.require_input_review,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0

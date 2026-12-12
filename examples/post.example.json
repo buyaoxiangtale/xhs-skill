@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "$comment": "本文件用于图文和配套推荐片。给剧本做完整短剧，改用 storyboard.choice.example.json 的 episode、shots 和片尾 cta_card，无需另填 post.json。编译返回的 ai_review 供 AI 做剧本三读和分镜三看，记录另存。字段见 references/config.md。",
+  "$comment": "本文件用于图文和配套推荐片。给剧本做完整短剧，改用 storyboard.choice.example.json 的 episode、shots 和片尾 cta_card，无需另填 post.json。编译后由 AI 做剧本三读和分镜三看。出视频前用 run-jobs --through review 逐镜复核提示词、图片与配音，记录另存。字段见 references/config.md。",
   "work_title": "《作品名》",
   "theme": "noir_cinema",
   "renderer": "html",

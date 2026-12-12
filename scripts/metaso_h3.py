@@ -142,11 +142,11 @@ def _format_h3_prompt(
             if has_audio:
                 summary_parts.append("完整沿用音频1（<Audio 1>）为唯一人声音轨，保留词句、停顿和时间轴。")
                 if lip_sync:
-                    summary_parts.append("角色逐字跟随原音频对口型，对白结束后保持安静，画面不出现文字。")
+                    summary_parts.append("开口和收口以音频1的实际人声为准，逐字跟随，保留停顿和句尾表情。")
                 else:
-                    summary_parts.append("音频1是画外音。画面按本镜动作表演，不跟读，画面不出现文字。")
+                    summary_parts.append("音频1是画外音。画面按本镜动作表演，不跟读。")
             else:
-                summary_parts.append("无对白，按本镜描述呈现动作，画面不出现文字。")
+                summary_parts.append("无对白，按本镜描述呈现动作。")
 
             detail_parts = []
             if has_audio and spoken:
@@ -166,7 +166,7 @@ def _format_h3_prompt(
             return "\n".join([
                 f"subject_definitions: {' '.join(subj_parts)}",
                 f"summary: {' '.join(summary_parts)}",
-                "retention_analysis: 锁定角色脸部比例、发型、服装与道具外观不漂移；画面不出现文字、字幕或水印。",
+                "retention_analysis: 保持脸部比例、发型、服装及道具原有文字和外观一致。不新增字幕、标题或水印。",
                 "detailed_description: " + "\n".join(detail_parts),
                 f"overall_soundscape: {soundscape}",
                 "non_diegetic_music: N/A",
@@ -190,11 +190,11 @@ def _format_h3_prompt(
         if has_audio:
             summary_parts.append("Use <Audio 1> as the only voice track and preserve its words, pauses, and timing.")
             if lip_sync:
-                summary_parts.append("Match the mouth to the spoken line and hold it still after the line ends. No on-screen text.")
+                summary_parts.append("Follow the exact speech onset, pauses and ending in the audio. Retain the final expression.")
             else:
-                summary_parts.append("Use the line as voiceover. Perform the described action without mouthing the line. No on-screen text.")
+                summary_parts.append("Use the line as voiceover. Perform the described action without mouthing the line.")
         else:
-            summary_parts.append("Perform the described action without spoken dialogue. No on-screen text.")
+            summary_parts.append("Perform the described action without spoken dialogue.")
 
         detail_parts = []
         if has_audio and spoken:
@@ -214,7 +214,7 @@ def _format_h3_prompt(
         return "\n".join([
             f"subject_definitions: {' '.join(subj_parts)}",
             f"summary: {' '.join(summary_parts)}",
-            "retention_analysis: Preserve facial proportions, hair, outfit, lighting, and props; no on-screen text or watermarks.",
+            "retention_analysis: Preserve facial proportions, hair, outfit, lighting and existing prop text. No added captions, titles or watermarks.",
             "detailed_description: " + "\n".join(detail_parts),
             f"overall_soundscape: {soundscape}",
             "non_diegetic_music: N/A",

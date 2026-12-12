@@ -78,7 +78,7 @@ hair and outfit as [reference]. Only update the end-of-action state:
 final expression if visible]. No camera shift, no new objects, no text.
 ```
 
-`prompt_end_frame` 只填方括号里的终点描述，批跑会自动加上固定约束，用本镜首帧作为唯一参考生成 `frame_XX_end.png`。`end_frame` 用于填写已经完成同样验收的终点图路径。用 `run-jobs --shot V5 --through first-frame` 验起手图，再用 `--through end-frame` 出终点图并逐项对比。尾帧需要重抽时，用 `--through end-frame --overwrite` 复用现有首帧。两张图通过后运行不带 `--through` 的命令提交视频。
+`prompt_end_frame` 只填方括号里的终点描述，批跑会自动加上固定约束，用本镜首帧作为唯一参考生成 `frame_XX_end.png`。`end_frame` 用于填写已经完成同样验收的终点图路径。用 `run-jobs --shot V5 --through first-frame` 验起手图，再用 `--through end-frame` 出终点图并逐项对比。尾帧需要重抽时，用 `--through end-frame --overwrite` 复用现有首帧。两张图通过后用 `--through review` 复核最终视频提示词和声音，按[视频输入复核](media-gen.md#视频输入复核)提交。
 
 ## 参考图编号
 

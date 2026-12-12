@@ -58,6 +58,8 @@ python $compose --preflight "本次包目录"
 
 **全视频模式**默认由执行本技能的 AI 做[剧本三读、分镜三看](references/director-storyboarding.md#创作自审)。先查易懂度，再找吸引力最弱的一刻，修改后回看。逐轮填写编译返回的 `ai_review` 记录，运行 `--check-review` 核对当前版，再按[全视频故事 SOP](references/story-video-sop.md)做独立盲测、用户审剧本、配音和生成。编译、核对记录都不能代替 AI 实际审稿。
 
+**生成视频前**按[视频输入复核](references/media-gen.md#视频输入复核)执行。拿到实际图片和配音后，先用 `run-jobs --through review` 做本地预览，由 AI 逐镜读最终提示词、看原图、听原声，再把三者对照。未解决的矛盾退回对应输入。用 `--through check-review` 核对本版，正式提交视频统一使用 `run-jobs --require-input-review`。单独要求检查素材时只做本地审核，保留原件。
+
 **交付前先自行看成品。** 按[视觉自审与返工](references/visual-review.md)逐次检查实际图片、视频和 UI。
 
 ## 从审核到发布
