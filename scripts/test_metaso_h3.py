@@ -190,6 +190,20 @@ class MetasoH3Tests(unittest.TestCase):
 
 
 
+    def test_voice_over_is_not_cast_as_the_person_in_the_first_reference(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ref = Path(folder) / "runner.png"
+            ref.write_bytes(b"ref")
+            for body in ("图片1里的短跑选手仰头大笑。", "The runner throws her head back and laughs."):
+                _, prompt = mh.build_request(
+                    body, None, None, None, reference_images=[ref], resolution="480p",
+                    seconds=2.5, ratio="9:16", lip_sync=False, speaker="Coach", dialogue="Go!",
+                )
+                self.assertIn(body, prompt)
+                self.assertNotIn("Coach", prompt)
+                self.assertNotIn("lips remain closed", prompt)
+                self.assertNotIn("Go!", prompt)
+
     def test_h3_native_three_part_and_six_part_dialect_with_speaker_and_silent_lock(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -76,6 +76,47 @@ class VideoEditTests(unittest.TestCase):
                 self.assertEqual(cmd_animatic(SimpleNamespace(workdir=self.dir)), 0)
         self.assertTrue((self.dir / "out" / "video" / "animatic.mp4").is_file())
 
+    def test_animatic_avoids_raw_references_and_spoilers(self):
+        from promo_pack import build_animatic_edit
+        board = {"video": "dash.mp4", "refs": ["clue.png"], "video_refs": ["clue.png"],
+                 "choice_setup": "红绸绷紧", "on_screen": "松手抢先，失去资格"}
+        edit = {"segments": [{"stage": "choice", "purpose": "揭晓后果",
+                              "shots": [{"video": "dash.mp4", "clip_gain": .8}]}]}
+        with mock.patch("promo_pack._animatic_placeholder", return_value="placeholder.png") as card:
+            anim = build_animatic_edit(self.dir, edit, {"shots": [board]}, self.dir)
+        cut = anim["segments"][0]["shots"][0]
+        self.assertEqual(cut["image"], "placeholder.png")
+        self.assertNotIn("clip_gain", cut)
+        self.assertEqual(card.call_args.args[4], "红绸绷紧")
+        self.assertNotIn("失去资格", str(card.call_args))
+        board["animatic_frame"] = "clue.png"
+        anim = build_animatic_edit(self.dir, edit, {"shots": [board]}, self.dir)
+        self.assertEqual(Path(anim["segments"][0]["shots"][0]["image"]), self.image)
+        board["prompt_frame"] = "起手构图"
+        frame = self.dir / "dash_frame.png"
+        Image.new("RGB", (40, 80), "red").save(frame)
+        anim = build_animatic_edit(self.dir, edit, {"shots": [board]}, self.dir)
+        self.assertEqual(Path(anim["segments"][0]["shots"][0]["image"]), frame)
+
+    def test_choice_camera_eases_once_and_reading_clock_starts_at_appearance(self):
+        from video_edit import _camera_runs
+        options = {"options": ["松开", "拉住"]}
+        a, b, c, d = [.5, .5, 1], [.5, .5, 1.1], [.5, .5, 1.4], [.5, .5, 1.5]
+        shot = {"stage": "choice", "cuts": [
+            {"at": 0, "video": "a.mp4", "camera": [a, b]},
+            {"at": .2, "video": "a.mp4", "camera": [b, c], "choice_overlay": options},
+            {"at": .8, "video": "a.mp4", "camera": [c, d], "choice_overlay": {**options, "selected": 0}},
+        ]}
+        moves = list(_camera_runs(shot, 120))
+        self.assertEqual([m[3:] for m in moves], [((a, d), 0, 120)] * 3)
+        report = validate_double_be_sop([shot], [120], 30, sop_mode="story_be_cta")
+        self.assertEqual(report["metrics"]["choice_read_seconds"], 2.4)
+        self.assertEqual(report["metrics"]["visual_cuts"], 1)
+        shot["cuts"][2]["camera"] = [b, a]
+        self.assertEqual(list(_camera_runs(shot, 120))[-1][3:], ((b, a), 96, 120))
+        report = validate_double_be_sop([shot], [120], 30, sop_mode="story_be_cta")
+        self.assertTrue(any("取景不连续" in w for w in report["warnings"]))
+
     def test_dialogue_cannot_hide_subtitle_or_duplicate_cut(self):
         self.data["segments"][1]["shots"][1]["caption"] = "none"
         with self.assertRaisesRegex(ValueError, "完整显示字幕"):

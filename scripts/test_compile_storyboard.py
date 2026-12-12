@@ -95,6 +95,7 @@ class CompileStoryboardTests(unittest.TestCase):
             saved = json.loads((root / "media_jobs.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["style_id"], "kr_manhwa_luxury")
             self.assertTrue((root / "blind_review_timeline.md").is_file())
+            self.assertIn("只看画面", (root / "direction_review.md").read_text(encoding="utf-8"))
 
     def test_video_refs_survive_compilation_without_triggering_a_frame_edit(self):
         shot = _shot(1, "medium", 4.0)
@@ -396,7 +397,9 @@ class CompileStoryboardTests(unittest.TestCase):
         self.assertEqual(edit["segments"][0]["effects"][0]["at"], 2.0)
         self.assertFalse(cuts[0]["clip_audio"])
         self.assertEqual(cuts[0]["speed"], 1.3)
-        self.assertEqual(cuts[0]["camera"][1][2], 1.22)
+        self.assertEqual(cuts[0]["camera"][1], [0.5, 0.44, 1.11])
+        self.assertEqual(cuts[0]["camera"][1], cuts[1]["camera"][0])
+        self.assertEqual(cuts[1]["camera"][1][2], 1.22)
         self.assertEqual(edit["segments"][0]["music_drop"], 2.0)
 
         ending = _shot(1, "wide", 4.0, "出局。")
@@ -672,6 +675,106 @@ class CompileStoryboardTests(unittest.TestCase):
         self.assertIn("真实切镜 2 刀", tl)
         self.assertIn("无对白静默 2.4s", tl)
 
+
+    def test_explicit_subjects_follow_all_prompts_without_inventing_people_or_jobs(self):
+        shot = _shot(1, "insert", 2)
+        shot.update(visible_subjects=["林青，仅左侧黄袖右手", "队长，右侧蓝手套"],
+                    visual_focus="insert", prompt_frame="手指悬在红绸上方。",
+                    prompt_video="手指张开，红绸滑落。", prompt_end_frame="红绸贴地。")
+        story = self.story([shot])
+        _, jobs = cs.compile_storyboard(story, source=Path("storyboard.json"))
+        for key in ("frame_prompt", "prompt_end_frame", "video_prompt"):
+            for subject in shot["visible_subjects"]:
+                self.assertIn(subject, jobs["jobs"][0][key])
+        shot.pop("prompt_end_frame")
+        shot.pop("prompt_frame")
+        shot.update(visible_subjects=[], prompt_video="终点线上的小旗被吹倒。", visual_focus="space")
+        _, jobs = cs.compile_storyboard(story, source=Path("storyboard.json"))
+        self.assertEqual(jobs["jobs"][0]["frame_prompt"], "")
+        self.assertIn("无人入画", jobs["jobs"][0]["video_prompt"])
+        shot["lip_sync"] = True
+        with self.assertRaisesRegex(cs.StoryboardError, "无人入画"):
+            cs.compile_storyboard(story, source=Path("storyboard.json"))
+
+    def test_motion_beats_use_actual_source_duration_after_voice_speed_and_cutaway(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with wave.open(str(root / "line.wav"), "wb") as f:
+                f.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                f.writeframes(b"\x00\x10" * 12000)
+            shot = _shot(1, "detail", 5, "来得及！")
+            shot.update(audio="line.wav", hold_after=.35, speed=1.25,
+                        prompt_video="0–{t50}秒，红绸绷紧。{t50}–{t100}秒，红绸松开。",
+                        cuts=[{"at": 0, "video": shot["video"]}, {"at": .8, "video": "reaction.mp4"}])
+            data = self.story([shot])
+            edit, jobs = cs.compile_storyboard(data, source=root / "storyboard.json")
+            self.assertEqual(edit["segments"][0]["seconds"], 2.0)
+            self.assertIn("0–1秒，红绸绷紧。1–2秒", jobs["jobs"][0]["video_prompt"])
+            self.assertEqual(jobs["jobs"][0]["dialogue"], "来得及！")
+            self.assertIn("{t100}", shot["prompt_video"])
+            shot["prompt_video"] = "0–{t101}秒，红绸飞起。"
+            with self.assertRaisesRegex(cs.StoryboardError, "t101"):
+                cs.compile_storyboard(data, source=root / "storyboard.json")
+
+    def test_choice_setup_is_safe_and_ui_does_not_restart_or_inflate_camera_moves(self):
+        shot = _shot(1, "wide", 4)
+        options = {"options": ["放手抢先", {"label": "B", "text": "拉同伴起来"}]}
+        shot.update(stage="choice", on_screen="红绸落地，她独自撞线。", choice_setup="两人之间的红绸绷紧。",
+                    camera=[[.4, .4, 1], [.6, .5, 1.6]],
+                    cuts=[{"at": 0, "video": shot["video"]},
+                          {"at": .25, "video": shot["video"], "choice_overlay": options},
+                          {"at": .85, "video": shot["video"], "choice_overlay": {**options, "selected": 0}}])
+        data = self.story([shot])
+        edit, jobs = cs.compile_storyboard(data, source=Path("storyboard.json"))
+        cuts = edit["segments"][0]["shots"]
+        self.assertEqual(cuts[0]["camera"][1], [.45, .425, 1.15])
+        self.assertEqual(cuts[1]["camera"][1], cuts[2]["camera"][0])
+        preview = cs.render_blind_choice(data, edit["segments"])
+        self.assertIn("红绸绷紧", preview)
+        self.assertNotIn("独自撞线", preview)
+        self.assertIn("真实切镜 1 刀", cs.render_blind_timeline(data, edit["segments"]))
+        review = cs.direction.render_review([shot], edit["segments"], jobs["jobs"], jobs["provider"])
+        self.assertIn("选项可读 2.40s", review)
+        self.assertNotIn("choice_setup", review)
+        self.assertNotIn("camera", shot["cuts"][0])
+        custom = [[.5, .4, 1.7], [.5, .5, 1.7]]
+        shot["cuts"][2]["camera"] = custom
+        edit, _ = cs.compile_storyboard(data, source=Path("storyboard.json"))
+        self.assertEqual(edit["segments"][0]["shots"][2]["camera"], custom)
+        shot["cuts"][1]["at"] = 0
+        with self.assertRaisesRegex(cs.StoryboardError, "严格递增"):
+            cs.compile_storyboard(data, source=Path("storyboard.json"))
+
+    def test_direction_notes_flag_actual_content_legacy_timing_and_read_load(self):
+        shots = [_shot(i, size, 2.1) for i, size in enumerate(("wide", "insert", "ots", "detail"), 1)]
+        for shot in shots:
+            shot.update(context_hook="赛点", prompt_video="只见手腕。0–3.5秒，手指张开。")
+        shots[0]["prompt_end_frame"] = "红绸滑落。"
+        shots[-1].update(stage="cta", cta_card={"title": "回到红绸即将落地的那一刻", "prompt": "能和同伴一起拿金牌吗"})
+        story = self.story(shots)
+        story["provider"] = "metaso"
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            cs.compile_storyboard(story, source=Path("storyboard.json"), hint_prompts=True)
+        for text in ("V1–V4（8.4s）连续局部", "连续顶部导读", "引导卡可读", "阅读偏紧",
+                     "动作写到 3.5s", "H3 尾帧在 4s"):
+            self.assertIn(text, buf.getvalue())
+
+    def test_choice_example_compiles_to_a_continuous_move_with_no_spoilers(self):
+        path = Path(__file__).resolve().parents[1] / "examples" / "storyboard.choice.example.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        edit, media = cs.compile_storyboard(data, source=path)
+        preview = cs.render_blind_choice(data, edit["segments"])
+        self.assertIn("另一队的影子", preview)
+        self.assertNotIn("小指松了", preview)
+        self.assertNotIn("一个人的终点", preview)
+        self.assertNotIn("boards/reach.png", json.dumps([edit, media]))
+        self.assertNotIn("{t", json.dumps(media))
+        report = cs.direction.render_review(data["shots"], edit["segments"], media["jobs"], media["provider"])
+        self.assertIn("选项可读 2.55s", report)
+        self.assertIn("引导卡可读 2.58s", report)
+        self.assertIn("图片1=assets/frame_04.png", report)
+        self.assertIn("入画主体：林青", report)
 
     def test_cinema_presets_crossfade_and_hold_after(self):
         with tempfile.TemporaryDirectory() as tmp:

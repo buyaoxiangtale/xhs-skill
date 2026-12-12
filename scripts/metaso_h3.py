@@ -120,14 +120,16 @@ def _format_h3_prompt(
 
     silent = [name.strip() for name in (silent_on_screen or []) if isinstance(name, str) and name.strip()]
     spoken = dialogue.strip()
-    speaker_name = speaker.strip()
+    # A voice-over can belong to someone entirely outside the picture.
+    # Neither the voice track nor the first reference identifies a visible actor.
+    speaker_name = speaker.strip() if has_audio and lip_sync else ""
 
     # Full-reference mode (audio and/or reference_images) -> 6-part H3 dialect
     if has_audio or has_refs:
         if use_chinese:
             subj_parts = []
             if speaker_name:
-                subj_parts.append(f"<Subject 1>（{speaker_name}，S1）对应图片1，保持五官、发型、服装与画风一致。")
+                subj_parts.append(f"<Subject 1>（{speaker_name}，S1）是开口者，按本镜标明的图号和站位辨认。")
             elif has_first and not has_refs:
                 subj_parts.append("以图片1为角色、构图、场景和画风参考。")
             else:
@@ -142,9 +144,9 @@ def _format_h3_prompt(
                 if lip_sync:
                     summary_parts.append("角色逐字跟随原音频对口型，对白结束后保持安静，画面不出现文字。")
                 else:
-                    summary_parts.append("音频1是画外音。人物只做无声反应，嘴部保持静止（lips remain closed），画面不出现文字。")
+                    summary_parts.append("音频1是画外音。画面按本镜动作表演，不跟读，画面不出现文字。")
             else:
-                summary_parts.append("无对白画面表演，全程保持人物闭嘴（lips remain closed），画面不出现文字。")
+                summary_parts.append("无对白，按本镜描述呈现动作，画面不出现文字。")
 
             detail_parts = []
             if has_audio and spoken:
@@ -173,7 +175,7 @@ def _format_h3_prompt(
         subj_parts = []
         if speaker_name:
             subj_parts.append(
-                f"<Subject 1> ({speaker_name}, S1) matches <Picture 1> for identity, hair, outfit, and style."
+                f"<Subject 1> ({speaker_name}, S1) speaks. Follow the reference assignments and blocking in this shot."
             )
         elif has_first and not has_refs:
             subj_parts.append("Use <Picture 1> for identity, composition, setting, and style.")
@@ -190,9 +192,9 @@ def _format_h3_prompt(
             if lip_sync:
                 summary_parts.append("Match the mouth to the spoken line and hold it still after the line ends. No on-screen text.")
             else:
-                summary_parts.append("Use the line as voiceover. Keep the character's mouth still (lips remain closed). No on-screen text.")
+                summary_parts.append("Use the line as voiceover. Perform the described action without mouthing the line. No on-screen text.")
         else:
-            summary_parts.append("Silent visual action only; lips remain closed. No on-screen text.")
+            summary_parts.append("Perform the described action without spoken dialogue. No on-screen text.")
 
         detail_parts = []
         if has_audio and spoken:

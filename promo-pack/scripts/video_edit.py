@@ -819,6 +819,33 @@ def _paste_animated_overlay(rendered: Image.Image, layer: Image.Image, color: Im
     rendered.paste(ov_color, (0, 0), ov_alpha)
 
 
+def _camera_runs(shot, length):
+    """Ease a subdivided move once, including the frame on which a UI state changes."""
+    cuts = list(cut_frames(shot, length))
+    i = 0
+    while i < len(cuts):
+        first, start, _ = cuts[i]
+        a, b = first["camera"]
+        j = i + 1
+        while j < len(cuts):
+            prev, cur = cuts[j - 1][0], cuts[j][0]
+            if (not _is_ui_state_change(prev, cur) or cur.get("transition", "none") != "none"
+                    or prev.get("video") != cur.get("video") or prev.get("image") != cur.get("image")
+                    or cur["camera"][0] != b):
+                break
+            # An explicit bend or hold is its own move. Only join collinear, time-proportional spans.
+            stop = cuts[j + 1][0]["at"] if j + 1 < len(cuts) else 1
+            ratio = (cur["at"] - first["at"]) / (stop - first["at"])
+            nxt = cur["camera"][1]
+            if any(abs(x + (z - x) * ratio - y) > 1e-6 for x, y, z in zip(a, b, nxt)):
+                break
+            b = nxt
+            j += 1
+        for cut, begin, end in cuts[i:j]:
+            yield cut, begin, end, (a, b), start, cuts[j - 1][2]
+        i = j
+
+
 def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_cinema"):
     from contextlib import nullcontext
     from itertools import repeat
@@ -829,7 +856,7 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
     prev_tail = None
     prev_overlay = None
     for shot, length in zip(shots, counts):
-        for cut, begin, end in cut_frames(shot, length):
+        for cut, begin, end, viewport, move_start, move_end in _camera_runs(shot, length):
             count = end - begin
             if cut["video"]:
                 opening = clip_frames(cut, count, fps, size)
@@ -853,7 +880,6 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
             prev_overlay = overlay
             alpha = layer.getchannel("A")
             color = layer.convert("RGB")
-            viewport = cut["camera"]
             fade_frames = min(round(cut["fade"] * fps), count // 2)
             transition = cut.get("transition", "none")
             flash_frames = min(round(0.28 * fps), count // 2) if transition == "flash_white" else 0
@@ -876,7 +902,8 @@ def frames(shots, counts, fps, prof, font, accent, shared_art, theme_id="noir_ci
                 moving_color, moving_alpha = moving.convert("RGB"), moving.getchannel("A")
             with opening as inputs:
                 for f, image in enumerate(inputs):
-                    rendered = camera_frame(image, *viewport, f / max(count - 1, 1)).copy()
+                    progress = (begin + f - move_start) / max(move_end - move_start - 1, 1)
+                    rendered = camera_frame(image, *viewport, progress).copy()
                     if f < xfade_frames and prev_tail is not None:
                         rendered = Image.blend(prev_tail, rendered, (f + 1) / max(xfade_frames, 1))
                     if f < fade_frames:
@@ -947,10 +974,9 @@ def _is_visual_cut(prev_cut, cur_cut) -> bool:
     if str(cur_cut.get("transition") or "none") in {"whip_pan", "flash_white", "flash_black", "rewind"}:
         return True
     _, prev_end = _cut_cam_pts(prev_cut)
-    cur_start, cur_end = _cut_cam_pts(cur_cut)
+    cur_start, _ = _cut_cam_pts(cur_cut)
     return (
         abs(cur_start[2] - prev_end[2]) >= 0.28
-        or abs(cur_end[2] - prev_end[2]) >= 0.28
         or math.hypot(cur_start[0] - prev_end[0], cur_start[1] - prev_end[1]) >= 0.14
     )
 
@@ -964,6 +990,9 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
     offset_sec = 0.0
     choice_start = None
     choice_selected = None
+    choice_read = None
+    reading_since = None
+    reading_text = None
     be_start = None
     cta_start = None
     be_stamps = 0
@@ -1019,6 +1048,11 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
                 visual_cuts += 1
             elif not _is_ui_state_change(prev_cut, cut):
                 fake_cuts += 1
+            if (prev_cut and _is_ui_state_change(prev_cut, cut)
+                    and prev_cut.get("video") == cut.get("video") and prev_cut.get("image") == cut.get("image")
+                    and cut.get("transition", "none") == "none"
+                    and _cut_cam_pts(prev_cut)[1] != _cut_cam_pts(cut)[0]):
+                warnings.append(f"第 {seg_idx + 1} 段 UI 切换时取景不连续，核对相邻 camera 的终点与起点。")
             prev_cut = cut
 
             if cut.get("video"):
@@ -1046,12 +1080,22 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
                 if seg_stamp_local is None and begin > 0:
                     seg_stamp_local = begin / fps
             choice = cut.get("choice_overlay")
+            if choice_selected is None:
+                text = (choice.get("prompt"), choice.get("options")) if choice else None
+                if text != reading_text:
+                    reading_since = cut_t if choice else None
+                    reading_text = text
             if choice:
                 if choice_start is None:
                     choice_start = cut_t
                 if choice.get("selected") is not None:
                     if choice_selected is None:
                         choice_selected = cut_t
+                        choice_read = cut_t - reading_since if reading_since is not None else 0.0
+                        if choice_read < 2.0:
+                            warnings.append(f"选项阅读窗仅 {choice_read:.2f}s，选中前请按原速试读。")
+                        elif choice_read > 3.0:
+                            warnings.append(f"选项阅读窗 {choice_read:.2f}s 偏长，建议 2.0–2.8s。")
                     if seg_choice_sel_local is None:
                         seg_choice_sel_local = begin / fps
             if (cut.get("cta_card") or cut.get("rewrite_box")) and cta_start is None:
@@ -1073,10 +1117,6 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
                         f"抉择段（{offset_sec:.1f}–{offset_sec + seg_dur:.1f}s）无对白停留 {seg_dur:.1f}s（建议 3.0–3.8s）。"
                     )
                 if seg_choice_sel_local is not None:
-                    if seg_choice_sel_local > 3.0:
-                        warnings.append(
-                            f"抉择选项阅读窗 {seg_choice_sel_local:.1f}s 偏长（建议 2.0–2.8s），手机端易感卡顿。"
-                        )
                     if seg_dur - seg_choice_sel_local > 1.2:
                         warnings.append(
                             f"选中选项后空等 {seg_dur - seg_choice_sel_local:.1f}s 偏长（建议 0.7–1.0s 直接切下一动作）。"
@@ -1128,7 +1168,7 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
         )
     if fake_cuts > 0:
         warnings.append(
-            f"存在 {fake_cuts} 处伪切（同素材微缩放 <1.28x 且无强跳切）；真实画面切镜 {visual_cuts} 刀（平均 {avg_visual_cut_seconds:.2f}s/刀）。"
+            f"存在 {fake_cuts} 处伪切（同素材切点取景变化不足）。真实画面切镜 {visual_cuts} 刀（平均 {avg_visual_cut_seconds:.2f}s/刀）。"
         )
     if total_sec >= 30.0 and visual_cuts > 0 and avg_visual_cut_seconds > 3.0:
         warnings.append(
@@ -1166,6 +1206,7 @@ def _validate_story_be_cta(edit_segments, counts, fps) -> dict:
             "be_count": be_count,
             "choice_start_seconds": round(choice_start, 2) if choice_start is not None else None,
             "choice_selected_seconds": round(choice_selected, 2) if choice_selected is not None else None,
+            "choice_read_seconds": round(choice_read, 2) if choice_read is not None else None,
             "be_start_seconds": round(be_start, 2) if be_start is not None else None,
             "cta_start_seconds": round(cta_start, 2) if cta_start is not None else None,
             "rewrite_start_seconds": round(cta_start, 2) if cta_start is not None else None,

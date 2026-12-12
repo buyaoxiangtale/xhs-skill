@@ -1,0 +1,123 @@
+{
+  "style_id": "jp_anime_cel",
+  "theme": "editorial_magazine",
+  "provider": "metaso",
+  "sop_mode": "story_be_cta",
+  "lang": "zh",
+  "cast": [
+    {"id": "林青", "gender": "female", "voice_id": "longanlingxin_v3.1"},
+    {"id": "阿远", "gender": "male", "voice_id": "aliyun_vd_male_young_cold_low"}
+  ],
+  "props": [
+    {"id": "silk", "appearance": "a single red ribbon with a white star in the middle",
+     "appearance_zh": "一条红绸带，正中一枚白星"}
+  ],
+  "shots": [
+    {
+      "id": "V1", "stage": "hook", "purpose": "终点在望，队友跌倒",
+      "seconds": 2.5, "video": "assets/clip_01.mp4", "camera": "static",
+      "shot_size": "wide", "visual_focus": "space", "context_hook": "双人赛 · 决赛",
+      "visible_subjects": ["林青，黄短袖、高马尾，画右", "阿远，黄短袖、黑寸头，画左"],
+      "on_screen": "终点线前，黄队男生绊倒。两人各抓一头的红绸突然绷直，女孩被扯得回头。",
+      "speaker": "林青", "subtitle": "阿远！就差一步了！", "lip_sync": false, "mouth_visible": false,
+      "refs": ["assets/yellow_pair.png", "assets/track.png"], "prop_ids": ["silk"],
+      "prompt_frame": "图1给两人造型，图2给夕阳逆光下的跑道。侧后全景，白线在画右。两人面朝右，林青左手和阿远右手各握红绸一端，带子松弛，阿远脚尖抵地，上身前倾。",
+      "prompt_video": "图片1固定站位和跑道方向。0–{t40}秒，阿远左膝着地。{t40}–{t75}秒，红绸绷直，林青左肩被拉向后方。{t75}–{t100}秒，林青扭头，马尾扫过肩。"
+    },
+    {
+      "id": "V2", "stage": "story", "purpose": "队友提醒过线条件",
+      "seconds": 2.8, "video": "assets/clip_02.mp4", "camera": "slow_push",
+      "shot_size": "close", "visual_focus": "character",
+      "visible_subjects": ["阿远，黑寸头、黄短袖，左下仰头朝右"],
+      "on_screen": "男生一膝跪地，把红绸攥得更紧，抬头冲她喊。",
+      "speaker": "阿远", "subtitle": "别松手！得牵着绸带一起过线！", "lip_sync": true,
+      "video_refs": ["assets/yuan_face.png", "assets/track.png"], "prop_ids": ["silk"],
+      "prompt_video": "图片1给阿远脸和黄队服，图片2给跑道与夕阳。正面胸上近景，眼嘴净空，绸带向画右延伸。0–{t70}秒，阿远抬头急喊，右拳收紧。{t70}–{t100}秒，他挺身试图站起来。"
+    },
+    {
+      "id": "V3", "stage": "story", "purpose": "对手逼近，她舍不得第一名",
+      "seconds": 2.4, "video": "assets/clip_03.mp4",
+      "shot_size": "medium", "visual_focus": "character",
+      "visible_subjects": ["林青，黄短袖、高马尾，画右", "蓝队两名选手，蓝短袖，在左后方"],
+      "on_screen": "女孩看见蓝队两人牵着蓝绸冲上来，转头看近在脚边的白线。",
+      "speaker": "林青", "subtitle": "再等你，第一就没了！", "lip_sync": true,
+      "video_refs": ["assets/qing_face.png", "assets/track.png"],
+      "prompt_video": "图片1给林青五官与队服，图片2给夕阳跑道。腰上三分之二正脸，眼嘴清晰。0–{t40}秒，蓝队牵蓝绸从左后方追近。{t40}–{t100}秒，林青焦急开口，目光从画左移向右下，身体压向前方。"
+    },
+    {
+      "id": "V4", "stage": "choice", "purpose": "留足未选中的时间再高亮",
+      "seconds": 3.4, "video": "assets/clip_04.mp4", "camera": "slow_push",
+      "shot_size": "detail", "visual_focus": "insert",
+      "visible_subjects": ["林青，右侧仅见左手与黄色护腕"],
+      "choice_setup": "女孩的手还攥着红绸。白线就在前面，另一队的影子已经追到脚边。",
+      "on_screen": "红绸绷紧，白线旁追上两道影子。第一项亮起，女孩的小指松了一下。",
+      "animatic_frame": "boards/reach.png", "prop_ids": ["silk"],
+      "refs": ["assets/track.png"],
+      "prompt_frame": "图1给跑道和夕阳。俯拍特写，绷紧的红绸从画左延伸到林青的拳头，拳头在画面上半部。右前方一条白线，下半部留空。",
+      "prompt_video": "图片1锁定手指和白线位置。0–{t75}秒，两道长影掠过跑道，红绸仍绷紧。{t75}–{t100}秒，林青左手小指外移一寸，其他四指仍握住红绸。",
+      "cuts": [
+        {"at": 0, "video": "assets/clip_04.mp4", "caption": "none",
+         "choice_overlay": {"prompt": "还差一步", "options": ["松手抢第一", "拉他一起跑"]}},
+        {"at": 0.75, "video": "assets/clip_04.mp4", "caption": "none",
+         "choice_overlay": {"prompt": "还差一步", "options": ["松手抢第一", "拉他一起跑"], "selected": 0}}
+      ],
+      "music_drop": "on_choice_select"
+    },
+    {
+      "id": "V5", "stage": "story", "purpose": "她亲手丢掉资格",
+      "seconds": 1.4, "video": "assets/clip_05.mp4", "shot_size": "wide", "visual_focus": "space",
+      "visible_subjects": ["林青，黄短袖、高马尾，右前方", "阿远，黑寸头、黄短袖，在左后方单膝跪地"],
+      "on_screen": "女孩松手独自跨过白线，红绸掉在身后。队友还在另一头。",
+      "refs": ["assets/yellow_pair.png", "assets/track.png"], "prop_ids": ["silk"],
+      "prompt_frame": "图1给黄队造型，图2给夕阳跑道。横向侧拍，白线贴着林青右鞋尖。她左手向后握住红绸末端，左手小指翘起，另一端在阿远右手。",
+      "prompt_video": "图片1给人物与白线位置。0–{t35}秒，林青左手张开，红绸回弹。{t35}–{t100}秒，她向右冲过白线，绸带落在身后。"
+    },
+    {
+      "id": "V6", "stage": "story", "purpose": "先给她一瞬获胜的错觉",
+      "seconds": 2.4, "video": "assets/clip_06.mp4", "shot_size": "close", "visual_focus": "character",
+      "visible_subjects": ["林青，黄短袖、高马尾、黄色护腕"],
+      "on_screen": "女孩笑着举起双臂，一面打着白叉的红旗从她面前挥过。她的笑僵住。",
+      "speaker": "林青", "subtitle": "我们是第……", "lip_sync": true,
+      "video_refs": ["assets/qing_face.png", "assets/track.png"],
+      "prompt_video": "图片1给林青脸和队服，图片2给终点金色逆光。胸上正脸。0–{t55}秒，林青仰头大笑，双臂高举。{t55}–{t100}秒，白叉红旗从前景下侧扫过，她话头中断，嘴还张着，双臂悬住。"
+    },
+    {
+      "id": "V7", "stage": "story", "purpose": "另一对牵绸获胜，她试图补救",
+      "seconds": 2.9, "video": "assets/clip_07.mp4", "shot_size": "ots", "visual_focus": "space",
+      "visible_subjects": ["林青，画右前景露高马尾、黄肩和左手", "蓝队两名蓝短袖选手，画左并肩"],
+      "on_screen": "蓝队牵着蓝绸一起过线，终点喷出金纸。女孩朝起点方向伸出空手。",
+      "speaker": "林青", "subtitle": "阿远，快！我们再跑一次！", "lip_sync": false, "mouth_visible": false,
+      "refs": ["assets/track.png"],
+      "prompt_frame": "图1给夕阳跑道，过肩看向终点。林青背朝镜头挡在右侧，左手半举；蓝队二人并肩朝右，一根蓝绸相连，距白线半步。",
+      "prompt_video": "图片1固定站位。0–{t45}秒，蓝队并肩跨线，金纸喷起。{t45}–{t100}秒，林青越过飘落的金纸向左方伸出空手。"
+    },
+    {
+      "id": "V8", "stage": "be", "purpose": "同伴不再把绸带递还给她，反应后盖章",
+      "seconds": 3.1, "video": "assets/clip_08.mp4", "camera": "slow_pull", "shot_size": "medium", "visual_focus": "character",
+      "visible_subjects": ["阿远，黑寸头、黄短袖，画左", "林青，右前景露出戴黄色护腕的左手"],
+      "on_screen": "男生看了一眼女孩伸来的手，把红绸收进自己怀里，转过身去。她的手垂下来。",
+      "refs": ["assets/yellow_pair.png", "assets/track.png"], "prop_ids": ["silk"],
+      "prompt_frame": "图1给黄队造型，图2给跑道。中近景，阿远抱着收起的红绸，面对右前景林青的空掌。逆光切亮两人之间的空隙，人物位于上半部。",
+      "prompt_video": "图片1固定手与绸带的距离。0–{t30}秒，阿远看向她的掌心。{t30}–{t60}秒，他抱紧红绸转身朝左。{t60}–{t100}秒，林青空手垂下，金纸落过两人之间。",
+      "cuts": [
+        {"at": 0, "video": "assets/clip_08.mp4", "caption": "none"},
+        {"at": 0.68, "video": "assets/clip_08.mp4", "caption": "none", "stamp": {"title": "一个人的终点"}}
+      ],
+      "music_drop": "on_stamp_enter"
+    },
+    {
+      "id": "V9", "stage": "cta", "purpose": "回到绸带还握在两人手中的瞬间",
+      "seconds": 3.4, "video": "assets/clip_09.mp4", "shot_size": "insert", "visual_focus": "insert",
+      "visible_subjects": ["林青，右边黄护腕左手", "阿远，左边黑护腕右手"],
+      "on_screen": "闪回到白星绸带还绷在两只手之间的那一刻。",
+      "refs": ["assets/track.png"], "prop_ids": ["silk"],
+      "prompt_frame": "图1给夕阳下的跑道。低机位，红绸两端分别握在两人手中，中央白星悬在上三分之一，留空下半部。",
+      "prompt_video": "图片1给两手相对位置。0–{t100}秒，红绸边缘随风轻颤，两端仍在手里。",
+      "cuts": [
+        {"at": 0, "video": "assets/clip_09.mp4", "caption": "none", "transition": "rewind"},
+        {"at": 0.24, "video": "assets/clip_09.mp4", "caption": "none",
+         "cta_card": {"brand": "if_line", "title": "还差一步", "prompt": "你会松手吗？", "button": "去 if_line 重选"}}
+      ]
+    }
+  ]
+}

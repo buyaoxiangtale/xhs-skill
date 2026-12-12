@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import media_gen as mg  # noqa: E402
 import metaso_h3 as mh  # noqa: E402
+import story_direction as direction  # noqa: E402
 import tts_cosyvoice as tts  # noqa: E402
 
 
@@ -103,6 +104,30 @@ def _frame_prompt(shot: dict, key: str, where: str) -> str:
     if not isinstance(raw, str):
         raise StoryboardError(f"{where}.{key} 必须是字符串")
     return raw.strip()
+
+
+def _with_subjects(prompt: str, subjects: list[str] | None) -> str:
+    """Only send explicitly described, visible identities. Never create a missing frame job."""
+    if not prompt or subjects is None:
+        return prompt
+    zh = mh.is_chinese_prompt(prompt)
+    if not subjects:
+        return ("无人入画。" if zh else "No people in frame. ") + prompt
+    anchors = ("；" if zh else "; ").join(item.strip() for item in subjects)
+    return (f"入画主体：{anchors}。" if zh else f"In frame: {anchors}. ") + prompt
+
+
+def _time_prompt(prompt: str, used_seconds: float, where: str) -> str:
+    """Resolve percentages on the *source clip* timeline, after WAV measurement and speed."""
+    def time_at(match):
+        value = match[1]
+        if not re.fullmatch(r"\d{1,3}", value) or int(value) > 100:
+            raise StoryboardError(f"{where}.prompt_video 的 {match[0]} 须在 {{t0}} 到 {{t100}} 之间")
+        if used_seconds <= 0:
+            raise StoryboardError(f"{where}.prompt_video 使用时间标记，但 cuts 没有采用本镜视频")
+        return f"{used_seconds * int(value) / 100:.3f}".rstrip("0").rstrip(".")
+
+    return re.sub(r"\{t([^{}]*)\}", time_at, prompt)
 
 
 def _end_frame_inputs(shot: dict, where: str, root: Path) -> tuple[str, str]:
@@ -305,10 +330,9 @@ def _is_real_visual_cut(prev_cut: dict, cur_cut: dict) -> bool:
     if str(cur_cut.get("transition") or "none") in _KINETIC_TRANSITIONS:
         return True
     _, prev_end = _cut_camera_points(prev_cut)
-    cur_start, cur_end = _cut_camera_points(cur_cut)
+    cur_start, _ = _cut_camera_points(cur_cut)
     if (
         abs(cur_start[2] - prev_end[2]) >= _CAMERA_REFRAME_ZOOM_DELTA
-        or abs(cur_end[2] - prev_end[2]) >= _CAMERA_REFRAME_ZOOM_DELTA
         or math.hypot(cur_start[0] - prev_end[0], cur_start[1] - prev_end[1]) >= _CAMERA_REFRAME_SHIFT
     ):
         return True
@@ -318,12 +342,11 @@ def _is_real_visual_cut(prev_cut: dict, cur_cut: dict) -> bool:
 def _analyze_segment_cuts(
     cuts: list[dict],
     seconds: float,
-    stage: str,
     sop_mode: str,
     where: str,
     *,
     hint_prompts: bool = False,
-) -> tuple[int, int]:
+) -> int:
     """Enforce static-PNG caps, single-hook-per-segment, and real-vs-fake cuts."""
     hooks_by_video: dict[str, set[str]] = {}
     for index, cut in enumerate(cuts):
@@ -353,7 +376,6 @@ def _analyze_segment_cuts(
             )
 
     real_cuts = 1
-    fake_cuts = 0
     for index in range(1, len(cuts)):
         prev_cut, cur_cut = cuts[index - 1], cuts[index]
         if _is_real_visual_cut(prev_cut, cur_cut):
@@ -363,12 +385,11 @@ def _analyze_segment_cuts(
             # is allowed, but does not count as a visual camera cut.
             continue
         else:
-            fake_cuts += 1
             raise StoryboardError(
                 f"{where} 第 {index + 1} 刀为伪切（同素材微缩放 < {_CAMERA_REFRAME_ZOOM_DELTA:g}x 且无画幅/转场变化）；"
-                "请切入独立反打/道具视频，或使用 ≥ 1.28x 强景别跳切"
+                "请切入独立反打/道具视频，或在切点直接改变取景（缩放差 ≥ 0.28）"
             )
-    return real_cuts, fake_cuts
+    return real_cuts
 
 
 def _check_silent_stage_budget(
@@ -379,14 +400,21 @@ def _check_silent_stage_budget(
     if stage == "choice":
         if seconds > 4.2:
             raise StoryboardError(f"{where} 抉择段（choice）时长 {seconds:.1f}s 超限（上限 4.2s，推荐 3.0–3.8s）")
+        reading_since = 0.0
+        reading_text = None
         for cut in cuts:
             overlay = cut.get("choice_overlay")
+            text = (overlay.get("prompt"), overlay.get("options")) if isinstance(overlay, dict) else None
+            if text != reading_text:
+                reading_since = float(cut.get("at") or 0) * seconds
+                reading_text = text
             if isinstance(overlay, dict) and overlay.get("selected") is not None:
                 sel_t = float(cut.get("at") or 0) * seconds
                 hold_t = seconds - sel_t
-                if sel_t > 3.2:
+                read_t = sel_t - reading_since
+                if read_t > 3.2:
                     raise StoryboardError(
-                        f"{where} 选项阅读窗 {sel_t:.1f}s 过长（上限 3.2s，推荐 2.0–2.8s），手机端会卡顿"
+                        f"{where} 选项阅读窗 {read_t:.1f}s 过长（上限 3.2s，推荐 2.0–2.8s），手机端会卡顿"
                     )
                 if hold_t > 2.2:
                     raise StoryboardError(
@@ -483,18 +511,56 @@ def _picture_follows_lips(shot: dict) -> bool:
     return shot.get("shot_size") != "detail"
 
 
+def _inherit_camera(cuts: list[dict], camera: list, where: str) -> None:
+    """Split one move at UI changes. Explicit cut framing and actual edits are independent."""
+    if len(camera) != 2 or any(
+        not isinstance(point, list) or len(point) != 3
+        or any(type(v) not in (int, float) or not low <= v <= high
+               for v, (low, high) in zip(point, ((0, 1), (0, 1), (1, 3))))
+        for point in camera
+    ):
+        raise StoryboardError(f"{where}.camera 需要两个 [中心x, 中心y, 放大倍数] 取景点")
+    i = 0
+    while i < len(cuts):
+        if "camera" in cuts[i]:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(cuts):
+            prev, cur = cuts[j - 1], cuts[j]
+            if ("camera" in cur or cur.get("transition", "none") != "none"
+                    or prev.get("video") != cur.get("video") or prev.get("image") != cur.get("image")
+                    or not _is_overlay_state_change(prev, cur)):
+                break
+            j += 1
+        start = cuts[i]["at"]
+        stop = cuts[j]["at"] if j < len(cuts) else 1.0
+        point = camera[0]
+        for k in range(i, j):
+            if k + 1 == j:
+                nxt = camera[1]
+            else:
+                ratio = (cuts[k + 1]["at"] - start) / (stop - start)
+                nxt = [round(a + (b - a) * ratio, 7) for a, b in zip(*camera)]
+            cuts[k]["camera"] = [list(point), list(nxt)]
+            point = nxt
+        i = j
+
+
 def _apply_motion(shot: dict, cuts: list[dict], where: str) -> None:
+    for i, cut in enumerate(cuts):
+        at = cut.setdefault("at", 0.0)
+        if (type(at) not in (int, float) or not 0 <= at <= 0.99
+                or (i == 0 and at != 0) or (i > 0 and at <= cuts[i - 1]["at"])):
+            raise StoryboardError(f"{where}.cuts 的 at 须从 0 开始，严格递增至多 0.99")
     camera = shot.get("camera")
     if isinstance(camera, str):
         preset = _CAMERA_PRESETS.get(camera)
         if preset is None:
             raise StoryboardError(f"{where}.camera 不支持 {camera}")
-        points = [list(point) for point in preset]
-        for cut in cuts:
-            cut.setdefault("camera", points)
+        _inherit_camera(cuts, preset, where)
     elif isinstance(camera, list):
-        for cut in cuts:
-            cut.setdefault("camera", camera)
+        _inherit_camera(cuts, camera, where)
     elif camera not in (None, ""):
         raise StoryboardError(f"{where}.camera 须是预设名称或两个取景点")
     speed = shot.get("speed")
@@ -616,6 +682,18 @@ def compile_storyboard(
             raise StoryboardError(f"{where} 必须是对象")
         shot_id = _need_str(shot, "id", where)
         purpose = _need_str(shot, "purpose", where)
+        if "choice_setup" in shot:
+            _need_str(shot, "choice_setup", where)
+        if "animatic_frame" in shot:
+            _safe_relative(shot["animatic_frame"], f"{where}.animatic_frame", _IMAGE_SUFFIXES)
+        if "visual_focus" in shot and shot["visual_focus"] not in ("character", "insert", "space"):
+            raise StoryboardError(f"{where}.visual_focus 只能是 character、insert 或 space")
+        subjects = shot.get("visible_subjects")
+        if "visible_subjects" in shot:
+            if not isinstance(subjects, list) or not all(isinstance(s, str) and s.strip() for s in subjects):
+                raise StoryboardError(f"{where}.visible_subjects 须逐人写可见特征，无人入画用空数组")
+            if not subjects and (shot.get("lip_sync") or shot.get("silent_on_screen") or shot.get("visual_focus") == "character"):
+                raise StoryboardError(f"{where}.visible_subjects 为无人入画，与人物表演设置冲突")
         stage = _need_str(shot, "stage", where)
         if stage not in {"hook", "story", "choice", "be", "be1", "be2", "rewrite", "cta"}:
             raise StoryboardError(f"{where}.stage 不支持 {stage}")
@@ -653,9 +731,7 @@ def compile_storyboard(
             raise StoryboardError(f"{where} 的 subtitle / dialogue 必须是字符串")
         if dialogue.strip() != subtitle.strip():
             raise StoryboardError(f"{where} 的 dialogue 必须与 subtitle 逐字相同")
-        video_prompt = shot.get("prompt_video") or ""
-        if not isinstance(video_prompt, str):
-            raise StoryboardError(f"{where}.prompt_video 必须是字符串")
+        video_prompt = _with_subjects(_need_str(shot, "prompt_video", where), subjects)
         spoken = subtitle.strip()
         if not _clip_audio_enabled(shot):
             _reject_speech_prompt(where, video_prompt, spoken)
@@ -722,11 +798,12 @@ def compile_storyboard(
         for rel in video_refs:
             if not (source.parent / rel).is_file():
                 missing_refs.append(f"{shot_id} {rel}")
-        frame_prompt = _frame_prompt(shot, "prompt_frame", where)
+        frame_prompt = _with_subjects(_frame_prompt(shot, "prompt_frame", where), subjects)
         process = _FRAME_PROCESS_RE.search(frame_prompt)
         if process:
             raise StoryboardError(f"{where}.prompt_frame 只写静止的起手状态，发现过程词「{process.group()}」")
         end_frame, end_prompt = _end_frame_inputs(shot, where, source.parent)
+        end_prompt = _with_subjects(end_prompt, subjects)
         first_image = mg._frame_output_for(video) if frame_prompt else tail_rel
         if end_prompt and not first_image:
             raise StoryboardError(f"{where}.prompt_end_frame 需要本镜 prompt_frame 或 last_frame_from 提供首帧")
@@ -807,9 +884,10 @@ def compile_storyboard(
             primary["subtitle"] = ""
         _apply_motion(shot, cuts, where)
         consumed_videos = _chain_cut_starts(cuts, float(seconds))
+        video_prompt = _time_prompt(video_prompt, consumed_videos.get(video, 0.0), where)
         _check_silent_stage_budget(where, stage, float(seconds), spoken, cuts, hint_prompts=hint_prompts)
-        real_cuts_count, _fake_cuts_count = _analyze_segment_cuts(
-            cuts, float(seconds), stage, sop_mode, where, hint_prompts=hint_prompts,
+        real_cuts_count = _analyze_segment_cuts(
+            cuts, float(seconds), sop_mode, where, hint_prompts=hint_prompts,
         )
         segment_real_cuts.append(real_cuts_count)
         shot_meta.append({
@@ -1025,6 +1103,9 @@ def compile_storyboard(
         "props": list(props.values()),
         "jobs": jobs,
     }
+    if hint_prompts:
+        for message in direction.review_notes(shots, segments, jobs, provider):
+            print(f"导演复核：{message}", file=sys.stderr)
     return edit, media_jobs
 
 
@@ -1179,7 +1260,7 @@ def _viewer_shot_blocks(shots, segments):
 def render_blind_choice(data: dict, segments: list[dict]) -> str:
     """End at the first displayed choice. Its shot description may reveal the outcome."""
     lines = ["# 抉择前盲测稿", "", "此刻你会劝主角怎么做？哪一幕让你这么想？另一项对主角有什么吸引力？请先回复，再看后文。", ""]
-    for (start, block), segment in zip(_viewer_shot_blocks(data["shots"], segments), segments):
+    for shot, (start, block), segment in zip(data["shots"], _viewer_shot_blocks(data["shots"], segments), segments):
         earlier_cuts = []
         for cut in segment["shots"]:
             moment = start + cut.get("at", 0.0) * segment["seconds"]
@@ -1188,6 +1269,8 @@ def render_blind_choice(data: dict, segments: list[dict]) -> str:
                 lines.extend(earlier_cuts)
                 visible = {key: choice[key] for key in ("prompt", "options") if key in choice}
                 lines.append(f"## {moment:.1f}s　抉择")
+                if shot.get("choice_setup") and choice.get("selected") is None:
+                    lines.append(f"- 画面：{shot['choice_setup'].strip()}")
                 lines.extend(_viewer_lines({"choice_overlay": visible}))
                 if choice.get("selected") is not None:
                     lines.append("审稿提示：成片首次亮出选项时已经选中，观众没有独立作答的阅读窗。")
@@ -1222,11 +1305,14 @@ def main(argv: list[str] | None = None) -> int:
     timeline.write_text(render_blind_timeline(data, edit["segments"]), encoding="utf-8")
     preview = outdir / "blind_review_choice.md"
     preview.write_text(render_blind_choice(data, edit["segments"]), encoding="utf-8")
+    review = outdir / "direction_review.md"
+    review.write_text(direction.render_review(data["shots"], edit["segments"], jobs["jobs"], jobs["provider"]), encoding="utf-8")
     print(json.dumps({
         "video_edit": str(outdir / "video-edit.json"),
         "media_jobs": str(outdir / "media_jobs.json"),
         "blind_review": str(timeline),
         "blind_choice": str(preview),
+        "direction_review": str(review),
         "shots": len(jobs["jobs"]),
     }, ensure_ascii=False))
     return 0

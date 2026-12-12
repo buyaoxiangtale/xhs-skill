@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "$comment": "秘塔 H3 的镜头配置写在 storyboard.json。mouth_visible、silent_on_screen、video_refs 和 prompt_end_frame 的用法见同目录 storyboard.example.json。运镜预设、crossfade、hold_after 和 audio_lead_in 也写在 storyboard.json。示例演员、表演与道具按当前作品替换，见 references/config.md。",
+  "$comment": "分镜字段写在独立的 storyboard.json。visible_subjects、visual_focus、prompt_end_frame、video_refs 与动作时间标记见 storyboard.example.json。choice_setup、animatic_frame 和选项运镜见 storyboard.choice.example.json。示例人物、表演与道具按当前作品替换，见 references/config.md。",
   "work_title": "《作品名》",
   "theme": "noir_cinema",
   "renderer": "html",

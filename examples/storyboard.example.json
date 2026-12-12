@@ -10,7 +10,7 @@
     {
       "id": "Evelyn",
       "voice_id": "longanlingxin_v3.1",
-      "instruction": "低声克制地说话，带一点委屈和停顿，像真人在安静房间里私下交谈，绝不用播音腔。",
+      "instruction": "隔桌和对方说话，听清每句的重音。",
       "gender": "female"
     },
     {
@@ -40,6 +40,8 @@
       "on_screen": "深色长发的女人坐在夜间餐桌旁，左手按着米白色文件夹，右手停在桌面亮屏手机旁，抬眼看向门口。",
       "scene_block": "dining_night",
       "shot_size": "medium",
+      "visual_focus": "character",
+      "visible_subjects": ["Evelyn，深色长发、酒红长裙，画左面向右"],
       "seconds": 3.4,
       "camera": "slow_push",
       "video": "assets/clip_01.mp4",
@@ -57,7 +59,7 @@
         "folder",
         "phone"
       ],
-      "prompt_video": "图片1提供 Evelyn 的脸型和深色长发，图片2提供夜间餐厅的灯光与陈设。Evelyn 穿酒红长裙，坐在画面左侧。0-1.0s：她低头盯着桌面亮屏手机，左手收紧压住米白色文件夹边缘；1.0-2.2s：门外脚步声逼近，她右手指尖一顿，将手机屏幕扣向桌面；2.2-3.4s：她抬眼冷冷看向右侧门口，肩膀微绷，呼吸放缓，机位平稳轻推。"
+      "prompt_video": "图片1提供 Evelyn 的脸型和发型，图片2提供夜间餐厅的灯光与陈设。0–{t30}秒，她低头盯着桌面亮屏手机，左手压住米白文件夹。{t30}–{t65}秒，门缝漏进一线冷光，她右手指尖停在屏幕上方。{t65}–{t100}秒，她猛抬头看向门口，一绺头发扫过眼角。"
     },
     {
       "id": "V2",
@@ -66,6 +68,8 @@
       "on_screen": "黑发男人停在桌边胸口以上近景，眼睛与嘴清晰在画面中上部；桌对面的女人只露侧影闭嘴静听。",
       "scene_block": "dining_night",
       "shot_size": "close",
+      "visual_focus": "character",
+      "visible_subjects": ["Adrian，黑短发、深色西装，居右朝左", "Evelyn，左前景只见深色长发和酒红肩线"],
       "seconds": 1.6,
       "video": "assets/clip_02.mp4",
       "speaker": "Adrian",
@@ -78,7 +82,7 @@
         "assets/ref_adrian_face.png",
         "assets/bg_dining_night.png"
       ],
-      "prompt_video": "图片1提供 Adrian 的五官与黑色短发，图片2提供餐厅暖灯。Adrian 穿深色西装，居右朝左，胸口以上近景，眼睛与嘴位于画面中上部，右侧留白。左前景只见 Evelyn 的深色长发和酒红肩线。0-0.6s：Adrian 垂眸看向 Evelyn，下颌微抬；0.6-1.2s：Adrian 利落开口，Evelyn 静听；1.2-1.6s：Adrian 闭嘴停顿，视线仍落在她身上。固定机位。"
+      "prompt_video": "图片1提供 Adrian 的五官与黑色短发，图片2提供餐厅暖灯。胸口以上近景，眼睛与嘴位于画面中上部。0–{t25}秒，Adrian 垂眸看向 Evelyn。{t25}–{t75}秒，Adrian 利落开口，Evelyn 肩膀一僵。{t75}–{t100}秒，Adrian 下颌微抬，视线仍落在她身上。"
     },
     {
       "id": "V3",
@@ -87,7 +91,9 @@
       "on_screen": "女人的手握笔在纸上划完最后一笔并松手落笔，画面只见手、笔、米白色文件夹与一旁暗下的手机。",
       "scene_block": "dining_night",
       "shot_size": "detail",
-      "seconds": 4.4,
+      "visual_focus": "insert",
+      "visible_subjects": ["Evelyn, only her right hand and burgundy cuff at the left edge"],
+      "seconds": 4.0,
       "video": "assets/clip_03.mp4",
       "speaker": "Evelyn",
       "subtitle": "好……这五年的情分，今天两清。",
@@ -100,9 +106,9 @@
         "folder",
         "phone"
       ],
-      "prompt_frame": "Use Image 1 for the dining-table surface and warm lamp light. Only Evelyn's right hand and burgundy cuff enter from the left edge, cropped at the wrist. She holds the pen just above the signature box. Frame her hand, the pen tip and the glowing black smartphone in the upper-middle third. The cream folder lies flat beside the phone. Keep the lower 25% and right 15% clear. No text, no watermark.",
-      "prompt_end_frame": "Keep Evelyn's right hand and burgundy cuff at the left edge as in the first frame, cropped at the wrist. The pen tip rests at the end of the final stroke, her fingers relaxed around it. The cream folder and the dark phone stay in place.",
-      "prompt_video": "图片1固定 Evelyn 酒红袖口和右手从左入画的起手构图，全镜裁至手腕。图片2给出她松笔的终点。0-1.2s：Evelyn 手腕下沉，笔尖靠近并触碰纸面；1.2-3.0s：她平稳划完最后一笔，纸面轻微受压；3.0-4.4s：她的指尖松开笔杆，旁边的手机屏幕熄灭。固定机位，暖灯方向不变。",
+      "prompt_frame": "Use Image 1 for the dining-table surface and warm lamp light. Crop at the wrist. Evelyn holds the pen just above the signature box. Frame her hand, the pen tip and the glowing black smartphone in the upper-middle third. The cream folder lies flat beside the phone. Keep the lower 25% and right 15% clear. No text, no watermark.",
+      "prompt_end_frame": "The pen tip rests at the end of the final stroke, Evelyn's fingers relaxed around it. The cream folder and the dark phone stay in place.",
+      "prompt_video": "图片1固定起手构图，全镜裁至手腕。图片2给出松笔的终点。0–{t25}秒，Evelyn 手腕下沉，笔尖触纸。{t25}–{t70}秒，她划完最后一笔，纸面微微下陷。{t70}–{t100}秒，她的指尖松开笔杆，旁边的手机屏幕熄灭。固定机位，暖灯方向不变。",
       "cuts": [
         {
           "at": 0.0,
@@ -118,7 +124,7 @@
           "subtitle": "好……这五年的情分，今天两清。",
           "caption": "subtitle",
           "camera": [
-            [0.5, 0.46, 1.0],
+            [0.5, 0.46, 1.30],
             [0.5, 0.42, 1.32]
           ]
         }
@@ -138,6 +144,8 @@
       "on_screen": "空荡餐桌全景，男人拿着合上的米白色文件夹转身离去，女人独自留在原地，桌面手机屏幕彻底暗下。",
       "scene_block": "dining_night",
       "shot_size": "wide",
+      "visual_focus": "space",
+      "visible_subjects": ["Evelyn，深色长发、酒红长裙，左侧桌边", "Adrian，黑色短发、深色西装，右侧背影"],
       "seconds": 3.8,
       "video": "assets/clip_04.mp4",
       "speaker": "Evelyn",
@@ -146,11 +154,11 @@
       "lip_sync": false,
       "mouth_visible": false,
       "music_drop": "on_stamp_enter",
-      "stamp": {
-        "badge": "BAD END",
-        "title": "坏结局：五年两清",
-        "tone": "crimson"
-      },
+      "cuts": [
+        {"at": 0, "video": "assets/clip_04.mp4", "speaker": "Evelyn", "subtitle": "原来从头到尾，只有我当了真。"},
+        {"at": 0.72, "video": "assets/clip_04.mp4", "speaker": "Evelyn", "subtitle": "原来从头到尾，只有我当了真。",
+         "stamp": {"badge": "BAD END", "title": "坏结局：五年两清", "tone": "crimson"}}
+      ],
       "effects": [
         {
           "path": "assets/sfx_impact.wav",
@@ -166,7 +174,7 @@
         "folder",
         "phone"
       ],
-      "prompt_video": "图片1提供 Evelyn 的五官与深色长发，图片2提供夜间餐厅全景。Evelyn 穿酒红长裙站在左侧桌边。右侧是 Adrian 的黑色短发和深色西装背影。0-1.4s：Adrian 合上米白色文件夹，拿着它大步走出画面；1.4-2.6s：Evelyn 垂肩留在原地，灯光只照亮半侧轮廓；2.6-3.8s：镜头缓缓后拉，空餐桌与熄屏手机留在画面中央。无文字。"
+      "prompt_video": "图片1提供 Evelyn 的五官与深色长发，图片2提供夜间餐厅全景。0–{t35}秒，Adrian 抱着米白色文件夹走出画面。{t35}–{t65}秒，Evelyn 伸手去拦，指尖只碰到椅背。{t65}–{t100}秒，她倚在空椅上，椅背挡住半张脸。"
     }
   ]
 }

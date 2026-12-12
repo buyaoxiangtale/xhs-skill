@@ -463,8 +463,8 @@ def _animatic_placeholder(dest: Path, w: int, h: int, label: str, purpose: str, 
 
 def build_animatic_edit(workdir: Path, edit_data: dict, storyboard_data: dict | None,
                         tmp: Path, *, w: int = 720, h: int = 1280, fp: str = "") -> dict:
-    """Replace missing video clips with frame stills/refs/placeholders for fast animatic pre-viz."""
-    shot_refs: dict[str, list[str]] = {}
+    """Use shot-specific art only. A face, swatch or background is not a storyboard frame."""
+    boards = {}
     if isinstance(storyboard_data, dict):
         for row in storyboard_data.get("shots") or []:
             if not isinstance(row, dict):
@@ -472,17 +472,11 @@ def build_animatic_edit(workdir: Path, edit_data: dict, storyboard_data: dict | 
             vid = str(row.get("video") or "").strip().replace("\\", "/")
             if not vid:
                 continue
-            cands = []
-            for key in ("video_refs", "refs"):
-                for item in row.get(key) or []:
-                    if isinstance(item, str) and item.strip():
-                        cands.append(item.strip())
-            shot_refs[vid] = cands
+            boards[vid] = row
 
     out_data = json.loads(json.dumps(edit_data, ensure_ascii=False))
     placeholder_idx = 0
     for seg_idx, seg in enumerate(out_data.get("segments") or [], 1):
-        purpose = str(seg.get("purpose") or f"段 {seg_idx}")
         for cut_idx, cut in enumerate(seg.get("shots") or [], 1):
             vid = str(cut.get("video") or "").strip()
             if not vid:
@@ -491,29 +485,32 @@ def build_animatic_edit(workdir: Path, edit_data: dict, storyboard_data: dict | 
             if vid_path.is_file():
                 continue
             norm = vid.replace("\\", "/")
-            still_path = None
-            # 1) Try derived frame_XX.png from clip_XX.mp4
+            row = boards.get(norm, {})
             v_p = Path(norm)
-            if v_p.stem.startswith("clip_"):
-                derived = (workdir / v_p.with_name("frame_" + v_p.stem[5:] + ".png")).resolve()
-                if derived.is_file():
-                    still_path = str(derived)
-            # 2) Try storyboard video_refs / refs
-            if still_path is None:
-                for cand in shot_refs.get(norm, []):
-                    cand_path = (workdir / cand).resolve()
-                    if cand_path.is_file():
-                        still_path = str(cand_path)
-                        break
-            # 3) Fallback to a labeled placeholder card
+            name = "frame_" + v_p.stem[5:] if v_p.stem.startswith("clip_") else v_p.stem + "_frame"
+            derived = (workdir / v_p.with_name(name + ".png")).resolve()
+            still_path = str(derived) if derived.is_file() and (not row or row.get("prompt_frame")) else None
+            if still_path is None and row.get("animatic_frame"):
+                preview = (workdir / row["animatic_frame"]).resolve()
+                if not preview.is_file():
+                    raise ValueError(f"找不到预演分镜图 {preview}")
+                still_path = str(preview)
             if still_path is None:
                 placeholder_idx += 1
                 ph = tmp / f"animatic_ph_{placeholder_idx:02d}.png"
-                still_path = _animatic_placeholder(ph, w, h, f"S{seg_idx}.{cut_idx}", purpose, fp)
+                # A shot synopsis can give away the answer before the selection lights up.
+                action = row.get("on_screen")
+                if seg.get("stage") == "choice" or cut.get("choice_overlay"):
+                    action = row.get("choice_setup")
+                label = f"S{seg_idx}.{cut_idx} 占位"
+                still_path = _animatic_placeholder(ph, w, h, label, action or "待补分镜图，仅供试时长", fp)
             cut.pop("video", None)
             cut.pop("start", None)
+            cut.pop("clip_gain", None)
             cut["clip_audio"] = False
             cut["image"] = still_path
+    if placeholder_idx:
+        say(f"[animatic] {placeholder_idx} 处缺少镜头画面，已标注占位。请在素材到位后复核实际动作和遮挡。")
     return out_data
 
 
@@ -1362,17 +1359,14 @@ def _cap_styles_py() -> Path | None:
 
 
 def cmd_styles(args) -> int:
-    """风格库联动：检索 code-animation-prompts 的 341 种风格。"""
+    """检索已安装的 code-animation-prompts 风格资料。"""
     py = _cap_styles_py()
     if not py:
         say("未找到 code-animation-prompts skill（预期在 ~/.agents/skills/）。"
             "装好后即可用：styles search 粒子 / styles show B2")
         return 1
     import subprocess
-    rc = subprocess.call([sys.executable, str(py)] + [args.action] + args.rest)
-    say("—— 选用后把编号写进 pack.json 的 style_ref 字段（如 \"B2\"），"
-        "或直接告诉我按该风格的气质出片")
-    return rc
+    return subprocess.call([sys.executable, str(py), args.action, *args.rest])
 
 
 

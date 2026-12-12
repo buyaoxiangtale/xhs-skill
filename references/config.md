@@ -2,9 +2,31 @@
 
 只读取本地 UTF-8 JSON 和本地素材，不下载文件、不访问账号、不执行发布。Python 3.10+，依赖 Pillow（支持 `Image.Resampling` 的版本）；启用 HTML/CSS 高质感渲染时使用本机 Playwright Chromium。
 
+## 分镜表演与预演
+
 全视频分镜使用独立的 `storyboard.json`。重新编译带对白 WAV 的分镜时，`video-edit.json` 的每段会得到相对于剪辑稿的 `audio` 路径、配音原文 `voice_text` 和实测镜长。`promo_pack.py check` 会比较同一段内各刀的字幕与 `voice_text`。旧剪辑稿可重新编译来补齐配音原文。`lip_sync: false` 表示画外音，画面可以按 `speed` 剪辑；`lip_sync: true` 的口型镜须保持原速。
 
-分镜可用 `camera` 预设 `static`、`punch_in`、`slow_push`、`slow_pull`、`impact_zoom` 或 `drift_right`，也可填起止两个取景点。`transition: "crossfade"` 在入镜时用上一刀的末帧叠化，保持总时长。`hold_after` 可给有独立 WAV 的镜头追加 0–1.0 秒反应时间，计入 6 秒镜长上限和生成素材时长。无 WAV 时先沿用手填 `seconds`。`audio_lead_in` 可给带原声的视频或独立画外音设置 J-cut（0–1.5 秒，须短于前一段和独立配音）。下一段音轨的开头在前一段播放，正脸对口型的独立配音保持同步。
+`cast` 填角色 `id`、`gender` 和 `voice_id`，可选 `model`、`instruction`、`rate`。音色见 `references/qwen_tts_voices.json`，密钥保存在环境变量 `DASHSCOPE_API_KEY`。同一 `scene_block` 内保持服装一致，换装时按[故事 SOP](story-video-sop.md#二资产制作)交代时间过渡。
+
+以下是 `shots[]` 的写法。旧稿可以省略新增字段。见[生成示例片段](../examples/storyboard.example.json)与[抉择示例片段](../examples/storyboard.choice.example.json)。示例用于演示字段，素材路径须替换为当前作品的本地文件。
+
+| 字段 | 填法和作用 |
+| --- | --- |
+| `visible_subjects` | 新稿逐人填字符串数组，例如 `["林青，黄袖，左侧仅见右手"]`。只放跨本镜不变的身份、外观与裁切，不写图号、台词或固定表情。编译时放进所有实际填写的首帧、尾帧、视频正文。空数组明确无人，不能同时开口型或指定闭嘴角色。省略时保持原提示词。 |
+| `visual_focus` | 按观众主要看什么写 `character`（表演）、`insert`（局部或道具）、`space`（空间关系）。与 `shot_size` 分开。旧稿只作粗略推测。 |
+| `choice_setup` | 首次抉择镜填写。只描述选项刚出现时的可见状态，逐字进入第一轮盲测和抉择占位卡，发送前排除任何泄题。省略时不借用整镜 `on_screen`。 |
+| `animatic_frame` | 可选的预演专用分镜图，相对于本工作目录的图片路径。只在缺少本镜视频和生成首帧时供 `animatic` 使用。不会加入生成任务或正式成片。 |
+| `prompt_video` | 每镜填写可见动作。用 `{t0}` 到 `{t100}` 的整数百分比表示主素材已采用部分的相对时刻，自带秒数值，单位另写。编译前 `0–{t70}秒`，实配后若镜长 2 秒、整镜 1.25 倍速，编译为 `0–1.75秒`。多刀只累加该段内本镜主素材按倍速消耗的时长，不计其他反打素材。已写死的秒数不自动改，重编译后复核。 |
+
+编译输出的 `direction_review.md` 供内部自审。连续 3 镜以上且合计至少 6 秒的局部、连续 4 镜顶部导读、选项未选中时长不足 2 秒、中文选项或引导卡正文超过每秒约 8 个字母或数字及汉字、可识别的动作时间段越过采用出点、H3 尾帧可能被剪掉时，会提醒复看。阈值用于粗筛，不代替按原速读屏和看实际表演。
+
+同素材只换 UI 时，镜头级 `camera` 会按 `cuts[].at` 划分为连续取景，显式指定的子镜取景、转场和换素材会另起一段。切点前后缩放差至少 0.28 或中心位移至少 0.14 才算取景跳切。旧稿若只靠下一刀从相同构图缓慢推近充当新镜头，请合并或真正换景。只换 UI 仍可正常分刀。
+
+分镜可用 `camera` 预设 `static`、`punch_in`、`slow_push`、`slow_pull`、`impact_zoom` 或 `drift_right`，也可填起止两个取景点。`transition: "crossfade"` 在入镜时用上一刀的末帧叠化，保持总时长。倍速可填 1–1.5，剪辑按实际速度核对素材长度。
+
+配置 `audio` 时，编译从 WAV 起点量到最后一个有效声音，加 0.15 秒气口及可选的 `hold_after`（0–1 秒）。镜长上限为 6 秒。无 WAV 时手填 `seconds`，范围 0.4–6 秒。`audio_lead_in` 可将原声或独立画外音提前到上一段（0–1.5 秒，须短于上一段和独立配音）。`audio_tail` 可将最后一刀原声延入下一段（0–1.5 秒）。正脸对口型的独立配音保持同步。
+
+`effects[].event` 可写 `on_choice_select` 或 `on_stamp_enter` 来绑定音效。`music_drop` 可用同一事件、段内秒数或 `true`（段首），在对应时刻压低配乐 0.35 秒。
 
 使用秘塔 H3 时，单镜 `video_refs` 是按顺序直传的相对图片路径数组。`refs` 供 `prompt_frame` 生图使用。编号按起始图、各张 `video_refs`、终点图排列，编译会写出 `image_roles` 并检查越界图号。中文视频提示词使用 `video_prefix_zh`。道具的 `appearance` 用于英文提示词，可另填 `appearance_zh` 给秘塔中文视频，缺少时继续沿用原道具描述。批跑只为口型镜上传 WAV，短于 2 秒时上传副本补到 2.1 秒。
 
@@ -12,9 +34,13 @@
 
 `end_frame` 填已有的相对图片路径，`prompt_end_frame` 填动作终点的文字描述，两者二选一。`prompt_end_frame` 需要 `prompt_frame` 或 `last_frame_from` 提供本镜起始图。视频批跑会基于首帧局部编辑生成尾帧。旧分镜的图片路径别名仍可读取，编辑旧分镜时可将路径迁到 `end_frame`。秘塔带音频的口型镜禁用 `last_frame_from` 和尾帧字段。见[分镜示例](../examples/storyboard.example.json)与[提示词及验收流程](prompt-craft.md)。
 
-全视频分镜达到 30 秒时，需要 2–4 个有台词的正脸口型镜，其中至少一个在前 15 秒开始。连续三个非选项、非引导卡镜头各超过 4 秒且真实切镜不足 2 刀，编译会报错。同素材 `< 1.28x` 微缩放伪切、同段中途换 `context_hook`、`story_be_cta` 中 `> 1.05s` 静态图切刀（剪辑上限 1.2s）、无对白静默占比 `> 30%`、`choice`/`cta`（无台词）`> 4.2s`、无台词 `be` `> 3.8s`、跨段重叠复用同素材未做 `≥ 1.35x` 强裁切、以及 `last_frame_from` 同机位连拖进入静音尾段超过 7.5s，编译均会硬拦截。`be`、`be1`、`be2` 段可以没有台词；有台词时须由具体角色说出。具体表情由本镜的角色意图与画面裁切决定，按实际生成结果审看。45 秒及以上分镜的平均真实切镜间隔建议不超过 3.0 秒。详见[导演分镜规范](director-storyboarding.md)。
+编译检查以下条件。表演和节奏按[导演分镜规范](director-storyboarding.md)复核。
 
-生成清单会带上 `lip_sync` 与 `clip_audio`。秘塔批量生成按前者区分对口型和画外音，采用独立配音的对白镜须已有 WAV。仅验收本地视频时可用 `promo_pack.py check --video-only`。
+- **对白与口型。** 普通对白超过 6.5 字/秒时报错。标点不计，连续英文字母或数字按长度的一半向上取整。口型镜长比「字数 ÷ 4.5 + 0.8 秒」多出 2.2 秒以上时报错。`choice`、`cta` 跳过对白语速检查。正脸口型最多 4 镜。全片达到 30 秒时，至少 2 镜，且有一镜在前 15 秒开始。`be`、`be1`、`be2` 有台词时须由具体角色说出。
+- **切镜。** 相邻 `shot_size` 须不同。达到 6 镜时镜长不能全相同。连续 3 个普通段各超过 4 秒且各段只有一个真实画面时报错。同素材伪切、同段同素材换顶部导读、中间重叠复用同素材且未达到 1.35 倍裁切，均会被拦截。`story_be_cta` 静态图编译上限为 1.05 秒，剪辑检查上限为 1.2 秒。
+- **无对白段。** 全片达到 25 秒时，无对白占比上限为 30%。无台词的 `choice` 和 `cta` 单段上限 4.2 秒，`be` 单段上限 3.8 秒。单段选项阅读上限 3.2 秒，选中后停留上限 2.2 秒，盖章前停留上限 2.2 秒。沿用前镜尾帧且没有新首帧进入无对白镜时，两镜合计上限 7.5 秒。
+
+生成清单带上 `lip_sync` 与 `clip_audio`。默认 `clip_audio: false`，使用独立配音且提示词只写可见动作。打开原声后可在视频提示词中写台词。秘塔批量生成按 `lip_sync` 区分口型和画外音，独立配音的对白镜须已有 WAV。仅检查本地视频时可用 `promo_pack.py check --video-only`。
 
 ## 顶层字段
 
@@ -24,7 +50,7 @@
 | `work_title` | 必填，作品名。VN 场景默认绘入角标，可逐页关闭 |
 | `renderer` | 可选，`pillow` / `html` / `auto`。指定 `theme`、`card`、`layout` 或 `context_hook` 时自动启用 `html`；旧配置默认 `pillow` |
 | `theme` | 可选，审美主题 ID（`noir_cinema` / `warm_healing` / `editorial_magazine` / `ethereal_fantasy` / `cyber_pop`）或覆盖对象 |
-| `sop_mode` | 可选，填 `"be_rewrite"`（兼容 `"double_be_rewrite"`）开启坏结局 + 平台改写 SOP 检查；或填 `"story_be_cta"` 用于全视频故事→选错进坏结局→结尾弹窗模式。此模式的台词以 `storyboard.json` 为唯一来源，再编译成 `video-edit.json`。全视频分镜还可写 `cast`（角色 `id` 与 `voice_id`。`voice_id` 用 `references/qwen_tts_voices.json` 里可选音色的 `profile_id` 或 `voice_id`；可选 `model`、`instruction`、`rate`）、`scene_block`、镜头 `audio` wav、`camera` 预设、`speed`、`music_drop`（`true`、秒数或 `on_choice_select` / `on_stamp_enter`），以及音效事件 `on_choice_select` / `on_stamp_enter`。视频默认不采用模型原声（`clip_audio: false`）；只有打开原声时，视频提示词才可以写台词。有 wav 时镜长改为实测时长加 0.15 秒，并把 `audio` 写进剪辑稿；没有 wav 时手填秒数须在 0.4–6.0 秒。倍速会按同样的倍数消耗原素材，超出素材时长则不能出片。同一场次同一角色只能引用一套 `ref_<name>_outfit_<tag>`，换装要换场次并写「次日」「翌日」「天亮」或「次晨」。密钥只用环境变量 `DASHSCOPE_API_KEY`。视频提示词在静音成片里只写可见动作和表情 |
+| `sop_mode` | 可选。用 `"be_rewrite"`（兼容 `"double_be_rewrite"`）检查坏结局改写包。用 `"story_be_cta"` 时，从 [storyboard.json](#分镜表演与预演) 编译全视频剪辑稿 |
 | `comment_seed` | 可选，冷启动置顶评论区话术，将一并输出至 `发布审核单.md` |
 | `editorial_brief` | 作品介绍模式填工作目录中已写好的理解稿路径。纯素材整理兼容旧配置。 |
 | `chapter_tag` | 可选，情景/章节说明；过宽时报错，不裁掉文字 |

@@ -1,12 +1,12 @@
 # promo-pack
 
-多平台宣发「发布包」工厂：给它图片素材（可选配音），产出一套图文帖图片、一条竖版/横版短视频、四平台可直接粘贴的文案。**它不发布任何内容**——发布永远由你手动完成（小红书电脑创作者中心 / 手机 APP / 各平台网页）。
+用已有图像、视频和配音制作本地审核包。输出包括平台配图、剪辑成片、封面和文案。发布须另行审核与确认。
 
 ## 它能做什么
 
 - `plan`：把你的素材整理成镜头清单（shots.json），Agent 或你自己可编辑
 - `images`：把任意图片统一成平台画布（小红书 3:4 竖版 / 16:9 横版），带 VN 对话框排版、封面拼贴预览
-- `video`：乙游质感竖版短视频（1080×1920）——光斑粒子、漏光转场、眼神特写、极慢推近、心跳脉冲、逐字柔光字幕、慢镜、柔焦落版；配音对齐、合成音效、自产配乐垫底（零版权，音量可调）；落版只显示品牌名不显示网址
+- `video`：按镜头清单或剪辑稿导出视频、封面和分镜表。配音、字幕、配乐和运镜随配置
 - `copy`：生成小红书/小黑盒/抖音/B站四套文案（标题+正文+话题），纯文本可直接粘贴；无 API key 时降级为结构模板由你填
 - `check`：分平台机检（字数/图片尺寸/视频规格/落款/标点配对），全绿才算交付
 
@@ -29,7 +29,13 @@ Playwright Chromium 用于 HTML 封面和视频叠字，启动失败时这两项
 
 ## 通用素材包
 
-试跑仓库示例时，从本技能目录依次执行 `python scripts/promo_pack.py --workdir examples/demo plan` 和 `python scripts/promo_pack.py --workdir examples/demo images`。使用 `make-dist` 的 ZIP 时，先执行 `python examples/demo/make_demo_images.py` 重建示例素材。
+从本技能目录重建示例素材并试跑。
+
+```sh
+python examples/demo/make_demo_images.py
+python scripts/promo_pack.py --workdir examples/demo plan
+python scripts/promo_pack.py --workdir examples/demo images
+```
 
 ```
 # 1. 体检：环境缺什么一目了然
@@ -71,7 +77,7 @@ scripts/sfx.py                合成音效
 scripts/copywriter.py         文案生成
 scripts/adapters/folder.py    通用图片目录适配器
 scripts/adapters/ifline.py    if_line 后端适配器（可选）
-examples/demo/                示例配置与素材，用 plan 重建镜头清单，用 images 生成图文
+examples/demo/                示例配置和素材生成脚本
 ```
 
 ## License

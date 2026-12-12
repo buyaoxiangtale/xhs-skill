@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import math
 import sys
 from pathlib import Path
 
@@ -51,7 +50,6 @@ def make(sc):
         r = rng.randint(14, 60)
         gd.ellipse((x - r, y - r, x + r, y + r),
                    fill=lerp(sc["accent"], (0, 0, 0), 0.35))
-    im = Image.composite(im, im, Image.new("L", (W, H), 255))
     glow = glow.filter(ImageFilter.GaussianBlur(30))
     from PIL import ImageChops
     im = ImageChops.screen(im, glow)
